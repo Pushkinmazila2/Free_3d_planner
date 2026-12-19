@@ -846,13 +846,13 @@ export function computeExteriorGostDimensions(
 
   // Group horizontal & vertical walls by side (top, bottom, left, right)
   type SideKey = 'top' | 'bottom' | 'left' | 'right';
-  const buckets: Record<SideKey, Array<{ w: Wall; pos: number }>> = {
+  const buckets: Record<SideKey, Array<{ w: SplitWallSegment; pos: number }>> = {
     top: [],
     bottom: [],
     left: [],
     right: [],
   };
-  const angledWalls: Wall[] = [];
+  const angledWalls: SplitWallSegment[] = [];
 
   for (const w of segments) {
     const dx = w.x2 - w.x1;
