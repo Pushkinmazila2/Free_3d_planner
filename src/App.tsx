@@ -1755,13 +1755,15 @@ export function App() {
               </div>
             ) : (
               rooms.map((r, idx) => {
-                const { name, items, ledStrips: roomLeds } = getRoomContents(
+                const { name, items, ledStrips: roomLeds, openings: roomOpenings } = getRoomContents(
                   r,
                   plan.furniture,
                   plan.labels,
-                  plan.ledStrips || []
+                  plan.ledStrips || [],
+                  plan.walls,
+                  plan.openings
                 );
-                const totalCount = items.length + roomLeds.length;
+                const totalCount = items.length + roomLeds.length + roomOpenings.length;
                 const isOpen = expandedRoomIdx === idx;
                 return (
                   <div key={r.id} className="room-card">
@@ -2219,8 +2221,138 @@ export function App() {
                                 </div>
                               );
                             })}
+                            {roomOpenings.map((op) => {
+                              const isOpSel = selection.some((s) => s.kind === 'opening' && s.id === op.id);
+                              const isOpOpen = expandedRoomObjectId === op.id;
+                              return (
+                                <div key={op.id} style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                                  <div className={`room-item-btn ${isOpSel ? 'active' : ''}`}>
+                                    <span
+                                      style={{ cursor: 'pointer', flex: 1 }}
+                                      onClick={(e) => {
+                                        setTool('select');
+                                        if (e.ctrlKey || e.metaKey) {
+                                          setSelection((prev) =>
+                                            prev.some((s) => s.kind === 'opening' && s.id === op.id)
+                                              ? prev.filter((s) => !(s.kind === 'opening' && s.id === op.id))
+                                              : [...prev, { kind: 'opening', id: op.id }]
+                                          );
+                                        } else {
+                                          setSelection([{ kind: 'opening', id: op.id }]);
+                                        }
+                                      }}
+                                    >
+                                      {op.type === 'door' ? '🚪 Дверь' : '🪟 Окно'}
+                                    </span>
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                                      <span className="mono" style={{ color: 'var(--text-muted)', fontSize: 10 }}>
+                                        {op.price !== undefined ? formatPrice(op.price, 'RUB') : `${op.width / 10}×${op.height / 10} см`}
+                                      </span>
+                                      <button
+                                        type="button"
+                                        className="btn"
+                                        style={{ height: 20, padding: '0 5px', fontSize: 10 }}
+                                        onClick={() => setExpandedRoomObjectId(isOpOpen ? null : op.id)}
+                                      >
+                                        {isOpOpen ? 'Скрыть' : 'Раскрыть'}
+                                      </button>
+                                    </div>
+                                  </div>
+                                  {isOpOpen && (
+                                    <div
+                                      style={{
+                                        padding: '6px 8px',
+                                        background: 'var(--bg-app)',
+                                        border: '1px solid var(--border-strong)',
+                                        borderRadius: 5,
+                                        display: 'flex',
+                                        flexDirection: 'column',
+                                        gap: 4,
+                                        fontSize: 11,
+                                      }}
+                                    >
+                                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 4 }}>
+                                        <label style={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
+                                          <span style={{ color: 'var(--text-muted)', fontSize: 10 }}>Ширина (мм)</span>
+                                          <input
+                                            className="field-input"
+                                            style={{ width: '100%', height: 22, fontSize: 11 }}
+                                            type="number"
+                                            step={50}
+                                            min={400}
+                                            value={op.width}
+                                            onChange={(e) => {
+                                              const v = Math.max(400, Number(e.target.value) || 850);
+                                              updatePlan((p) => ({
+                                                ...p,
+                                                openings: p.openings.map((o) => (o.id === op.id ? { ...o, width: v } : o)),
+                                              }));
+                                            }}
+                                          />
+                                        </label>
+                                        <label style={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
+                                          <span style={{ color: 'var(--text-muted)', fontSize: 10 }}>Высота (мм)</span>
+                                          <input
+                                            className="field-input"
+                                            style={{ width: '100%', height: 22, fontSize: 11 }}
+                                            type="number"
+                                            step={50}
+                                            min={400}
+                                            value={op.height}
+                                            onChange={(e) => {
+                                              const v = Math.max(400, Number(e.target.value) || 2100);
+                                              updatePlan((p) => ({
+                                                ...p,
+                                                openings: p.openings.map((o) => (o.id === op.id ? { ...o, height: v } : o)),
+                                              }));
+                                            }}
+                                          />
+                                        </label>
+                                        <label style={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
+                                          <span style={{ color: 'var(--text-muted)', fontSize: 10 }}>Цена (₽)</span>
+                                          <input
+                                            className="field-input"
+                                            style={{ width: '100%', height: 22, fontSize: 11 }}
+                                            type="number"
+                                            min={0}
+                                            step={100}
+                                            placeholder="—"
+                                            value={op.price ?? ''}
+                                            onChange={(e) => {
+                                              const raw = e.target.value;
+                                              const v = raw === '' ? undefined : Math.max(0, Number(raw) || 0);
+                                              updatePlan((p) => ({
+                                                ...p,
+                                                openings: p.openings.map((o) => (o.id === op.id ? { ...o, price: v } : o)),
+                                              }));
+                                            }}
+                                          />
+                                        </label>
+                                      </div>
+                                      <input
+                                        className="field-input"
+                                        style={{ width: '100%', height: 22, fontSize: 11 }}
+                                        placeholder="Комментарий..."
+                                        value={op.comment ?? ''}
+                                        onChange={(e) =>
+                                          updatePlan((p) => ({
+                                            ...p,
+                                            openings: p.openings.map((o) =>
+                                              o.id === op.id ? { ...o, comment: e.target.value } : o
+                                            ),
+                                          }))
+                                        }
+                                      />
+                                    </div>
+                                  )}
+                                </div>
+                              );
+                            })}
                             {(() => {
-                              const roomTotal = items.reduce((s, i) => s + (i.price ?? 0), 0);
+                              const roomTotal =
+                                items.reduce((s, i) => s + (i.price ?? 0), 0) +
+                                roomOpenings.reduce((s, o) => s + (o.price ?? 0), 0) +
+                                roomLeds.reduce((s, l) => s + (l.price ?? 0), 0);
                               if (roomTotal <= 0) return null;
                               return (
                                 <div style={{ display: 'flex', justifyContent: 'space-between', padding: '4px 7px 2px', fontSize: 11, borderTop: '1px solid var(--border-subtle)', marginTop: 2 }}>

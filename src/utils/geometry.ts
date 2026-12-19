@@ -497,12 +497,22 @@ export function getRoomContents(
   room: DetectedRoom,
   furniture: FurnitureItem[],
   labels: TextLabel[],
-  ledStrips: LedStrip[] = []
-): { name?: string; items: FurnitureItem[]; ledStrips: LedStrip[] } {
+  ledStrips: LedStrip[] = [],
+  walls: Wall[] = [],
+  openings: Opening[] = []
+): { name?: string; items: FurnitureItem[]; ledStrips: LedStrip[]; openings: Opening[] } {
   const lbl = labels.find((l) => pointInPolygon({ x: l.x, y: l.y }, room.points));
   const items = furniture.filter((f) => pointInPolygon({ x: f.x, y: f.y }, room.points));
   const leds = ledStrips.filter((s) => s.points.some((pt) => pointInPolygon(pt, room.points)));
-  return { name: lbl?.text, items, ledStrips: leds };
+  const roomOpenings = openings.filter((op) => {
+    const w = walls.find((x) => x.id === op.wallId);
+    if (!w) return false;
+    const g = getOpeningWorldGeometry(op, w);
+    const probeA = { x: g.cx + g.nx * 250, y: g.cy + g.ny * 250 };
+    const probeB = { x: g.cx - g.nx * 250, y: g.cy - g.ny * 250 };
+    return pointInPolygon(probeA, room.points) || pointInPolygon(probeB, room.points);
+  });
+  return { name: lbl?.text, items, ledStrips: leds, openings: roomOpenings };
 }
 
 /**
