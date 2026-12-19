@@ -119,4 +119,42 @@ describe('geometry utilities', () => {
     // Center in world coords should remain 1000mm -> 1000 / 6000 = 1/6
     expect(updated[0].offset * 6000).toBeCloseTo(1000, 1);
   });
+
+  it('keeps adjacent rooms separate even with T-junctions or overlapping walls', () => {
+    const walls: Wall[] = [
+      // Room 1: 0..4000 x 0..3000
+      { id: 'w1', x1: 0, y1: 0, x2: 4000, y2: 0, thickness: 150, height: 2700 },
+      { id: 'w2', x1: 4000, y1: 0, x2: 4000, y2: 3000, thickness: 150, height: 2700 },
+      { id: 'w3', x1: 4000, y1: 3000, x2: 0, y2: 3000, thickness: 150, height: 2700 },
+      { id: 'w4', x1: 0, y1: 3000, x2: 0, y2: 0, thickness: 150, height: 2700 },
+      // Room 2 sharing right wall via T-junction (4000..7000 x 0..2000)
+      { id: 'w5', x1: 4000, y1: 0, x2: 7000, y2: 0, thickness: 150, height: 2700 },
+      { id: 'w6', x1: 7000, y1: 0, x2: 7000, y2: 2000, thickness: 150, height: 2700 },
+      { id: 'w7', x1: 7000, y1: 2000, x2: 4000, y2: 2000, thickness: 150, height: 2700 },
+    ];
+    const rooms = detectRooms(walls);
+    expect(rooms).toHaveLength(2);
+    const areas = rooms.map((r) => r.areaSqM).sort((a, b) => a - b);
+    expect(areas[0]).toBeCloseTo(6, 1);
+    expect(areas[1]).toBeCloseTo(12, 1);
+  });
+
+  it('detects two separate rooms placed next to each other without shared wall', () => {
+    const walls: Wall[] = [
+      // Room 1
+      { id: 'a1', x1: 0, y1: 0, x2: 3000, y2: 0, thickness: 150, height: 2700 },
+      { id: 'a2', x1: 3000, y1: 0, x2: 3000, y2: 3000, thickness: 150, height: 2700 },
+      { id: 'a3', x1: 3000, y1: 3000, x2: 0, y2: 3000, thickness: 150, height: 2700 },
+      { id: 'a4', x1: 0, y1: 3000, x2: 0, y2: 0, thickness: 150, height: 2700 },
+      // Room 2 (200mm gap, no shared wall)
+      { id: 'b1', x1: 3200, y1: 0, x2: 6200, y2: 0, thickness: 150, height: 2700 },
+      { id: 'b2', x1: 6200, y1: 0, x2: 6200, y2: 3000, thickness: 150, height: 2700 },
+      { id: 'b3', x1: 6200, y1: 3000, x2: 3200, y2: 3000, thickness: 150, height: 2700 },
+      { id: 'b4', x1: 3200, y1: 3000, x2: 3200, y2: 0, thickness: 150, height: 2700 },
+    ];
+    const rooms = detectRooms(walls);
+    expect(rooms).toHaveLength(2);
+    expect(rooms[0].areaSqM).toBeCloseTo(9, 1);
+    expect(rooms[1].areaSqM).toBeCloseTo(9, 1);
+  });
 });

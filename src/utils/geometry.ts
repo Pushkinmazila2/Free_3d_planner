@@ -240,14 +240,36 @@ export function pointInPolygon(p: Point, poly: Point[]): boolean {
   return inside;
 }
 
+function segmentIntersectionT(
+  a: Point,
+  b: Point,
+  c: Point,
+  d: Point
+): { t: number; u: number } | null {
+  const rx = b.x - a.x;
+  const ry = b.y - a.y;
+  const sx = d.x - c.x;
+  const sy = d.y - c.y;
+  const denom = rx * sy - ry * sx;
+  if (Math.abs(denom) < 1e-6) return null;
+  const qpx = c.x - a.x;
+  const qpy = c.y - a.y;
+  const t = (qpx * sy - qpy * sx) / denom;
+  const u = (qpx * ry - qpy * rx) / denom;
+  if (t > 0.005 && t < 0.995 && u > 0.005 && u < 0.995) {
+    return { t, u };
+  }
+  return null;
+}
+
 /**
  * Minimal cycle basis / planar face finder for closed rooms formed by walls.
- * Merges nearby endpoints (within 50mm) and finds minimal counterclockwise faces.
+ * Splits walls at T-junctions and intersections so adjacent rooms never merge.
  */
 export function detectRooms(walls: Wall[]): DetectedRoom[] {
   if (walls.length < 3) return [];
 
-  const TOL = 50; // mm
+  const TOL = 30; // mm
   const nodes: Point[] = [];
   const findOrAddNode = (p: Point): number => {
     for (let i = 0; i < nodes.length; i++) {
@@ -274,11 +296,43 @@ export function detectRooms(walls: Wall[]): DetectedRoom[] {
     list.push({ u, v, angle, used: false });
   };
 
-  for (const w of walls) {
-    const u = findOrAddNode({ x: w.x1, y: w.y1 });
-    const v = findOrAddNode({ x: w.x2, y: w.y2 });
-    addEdge(u, v);
-    addEdge(v, u);
+  // Planarize walls: split each wall at T-junctions (endpoints of other walls) and crossings
+  for (let i = 0; i < walls.length; i++) {
+    const w = walls[i];
+    const a = { x: w.x1, y: w.y1 };
+    const b = { x: w.x2, y: w.y2 };
+    const ts: number[] = [0, 1];
+
+    for (let j = 0; j < walls.length; j++) {
+      if (i === j) continue;
+      const other = walls[j];
+      const c = { x: other.x1, y: other.y1 };
+      const d = { x: other.x2, y: other.y2 };
+
+      // T-junction: endpoint c or d lies on segment a-b
+      for (const ep of [c, d]) {
+        const proj = projectPointOnSegment(ep, a, b);
+        if (proj.distance <= TOL && proj.t > 0.005 && proj.t < 0.995) {
+          ts.push(proj.t);
+        }
+      }
+
+      // Crossing: segment a-b intersects c-d
+      const hit = segmentIntersectionT(a, b, c, d);
+      if (hit) ts.push(hit.t);
+    }
+
+    ts.sort((x, y) => x - y);
+    for (let k = 0; k < ts.length - 1; k++) {
+      if (ts[k + 1] - ts[k] < 1e-4) continue;
+      const p1 = { x: a.x + (b.x - a.x) * ts[k], y: a.y + (b.y - a.y) * ts[k] };
+      const p2 = { x: a.x + (b.x - a.x) * ts[k + 1], y: a.y + (b.y - a.y) * ts[k + 1] };
+      if (dist(p1, p2) < 50) continue;
+      const u = findOrAddNode(p1);
+      const v = findOrAddNode(p2);
+      addEdge(u, v);
+      addEdge(v, u);
+    }
   }
 
   // Sort outgoing half-edges by angle
