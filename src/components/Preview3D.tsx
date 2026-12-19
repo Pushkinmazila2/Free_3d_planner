@@ -230,9 +230,10 @@ export const Preview3D: React.FC<Preview3DProps> = ({ plan, rooms }) => {
     };
 
     for (const f of plan.furniture) {
+      const baseElevM = (f.elevationMm ?? 0) / 1000;
       if (f.parts && f.parts.length > 0) {
         const furnGroup = new THREE.Group();
-        furnGroup.position.set(f.x / 1000, 0, f.y / 1000);
+        furnGroup.position.set(f.x / 1000, baseElevM, f.y / 1000);
         furnGroup.rotation.y = -(f.rotation * Math.PI) / 180;
         for (const p of f.parts) {
           const pw = p.width / 1000;
@@ -261,7 +262,7 @@ export const Preview3D: React.FC<Preview3DProps> = ({ plan, rooms }) => {
           ? new THREE.MeshStandardMaterial({ color: f.color, roughness: 0.75 })
           : furnMat;
         const fg = new THREE.Group();
-        fg.position.set(f.x / 1000, 0, f.y / 1000);
+        fg.position.set(f.x / 1000, baseElevM, f.y / 1000);
         fg.rotation.y = -(f.rotation * Math.PI) / 180;
 
         if (f.symbol === 'sofa' || f.symbol === 'armchair') {
@@ -312,6 +313,40 @@ export const Preview3D: React.FC<Preview3DProps> = ({ plan, rooms }) => {
               addBox(fg, 0.035, seatH, 0.035, lx, seatH / 2, lz, mat);
             }
           }
+        } else if (f.symbol === 'stairs_straight') {
+          const steps = 12;
+          const stepD = dM / steps;
+          const stepH = hM / steps;
+          for (let i = 0; i < steps; i++) {
+            const curH = stepH * (i + 1);
+            addBox(fg, wM, stepH, stepD, 0, curH - stepH / 2, dM / 2 - stepD * (i + 0.5), mat);
+          }
+        } else if (f.symbol === 'stairs_spiral') {
+          const r = Math.min(wM, dM) / 2;
+          const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, hM, 16), mat);
+          pole.position.set(0, hM / 2, 0);
+          pole.castShadow = true;
+          fg.add(pole);
+          const steps = 14;
+          const stepH = hM / steps;
+          for (let i = 0; i < steps; i++) {
+            const ang = (i * Math.PI * 2) / 12;
+            const tread = new THREE.Mesh(new THREE.BoxGeometry(r * 0.9, 0.05, r * 0.35), mat);
+            tread.position.set(Math.cos(ang) * (r * 0.5), stepH * (i + 0.5), Math.sin(ang) * (r * 0.5));
+            tread.rotation.y = -ang;
+            tread.castShadow = true;
+            fg.add(tread);
+          }
+        } else if (f.symbol === 'elevator') {
+          const frameMat = new THREE.MeshStandardMaterial({ color: f.color || 0x475569, roughness: 0.4, metalness: 0.3 });
+          addBox(fg, wM, 0.08, dM, 0, 0.04, 0, frameMat);
+          addBox(fg, wM, 0.08, dM, 0, hM - 0.04, 0, frameMat);
+          addBox(fg, 0.08, hM, dM, -wM / 2 + 0.04, hM / 2, 0, frameMat);
+          addBox(fg, 0.08, hM, dM, wM / 2 - 0.04, hM / 2, 0, frameMat);
+          addBox(fg, wM, hM, 0.08, 0, hM / 2, -dM / 2 + 0.04, frameMat);
+          const glass = new THREE.Mesh(new THREE.BoxGeometry(wM - 0.16, hM - 0.16, 0.03), glassMat);
+          glass.position.set(0, hM / 2, dM / 2 - 0.04);
+          fg.add(glass);
         } else {
           addBox(fg, wM, hM, dM, 0, hM / 2, 0, mat);
         }
@@ -324,7 +359,12 @@ export const Preview3D: React.FC<Preview3DProps> = ({ plan, rooms }) => {
     for (const strip of plan.ledStrips || []) {
       if (strip.points.length < 2) continue;
       const elevM = (strip.elevationMm ?? 2620) / 1000;
-      const ledMat = new THREE.MeshBasicMaterial({ color: strip.color || '#fde047' });
+      const bFactor = Math.max(0.15, Math.min(1, (strip.brightnessPercent ?? 100) / 100));
+      const ledMat = new THREE.MeshBasicMaterial({
+        color: strip.color || '#fde047',
+        transparent: true,
+        opacity: bFactor,
+      });
       for (let i = 0; i < strip.points.length - 1; i++) {
         const a = strip.points[i];
         const b = strip.points[i + 1];

@@ -64,6 +64,9 @@ export type FurnitureSymbolType =
   | 'bath_sink'
   | 'wardrobe'
   | 'washer'
+  | 'stairs_straight'
+  | 'stairs_spiral'
+  | 'elevator'
   | 'custom_rect'
   | 'custom_round';
 
@@ -89,6 +92,7 @@ export interface FurnitureItem {
   depth: number; // mm
   height: number; // mm
   rotation: number; // degrees
+  elevationMm?: number; // height from floor in mm
   color?: string;
   parts?: ObjectPart[];
   price?: number;
@@ -103,6 +107,8 @@ export interface LedStrip {
   wattsPerMeter: number; // W/m
   voltage: 12 | 24;
   color: string;
+  brightnessPercent?: number; // 1..100
+  lumensPerMeter?: number; // lm/m
   elevationMm?: number; // height from floor in 3D
   pricePerMeter?: number;
   price?: number;
@@ -158,6 +164,20 @@ export interface DetectedRoom {
   label?: string;
 }
 
+export interface FloorLevel {
+  id: string;
+  name: string;
+  elevationMm: number; // base height of floor
+  ceilingHeightMm: number;
+  walls: Wall[];
+  openings: Opening[];
+  furniture: FurnitureItem[];
+  ledStrips?: LedStrip[];
+  dimensions: DimensionLine[];
+  labels: TextLabel[];
+  underlay: UnderlayImage | null;
+}
+
 export interface FloorPlanState {
   name: string;
   units: UnitSystem;
@@ -168,6 +188,8 @@ export interface FloorPlanState {
   dimensions: DimensionLine[];
   labels: TextLabel[];
   underlay: UnderlayImage | null;
+  floors?: FloorLevel[];
+  activeFloorId?: string;
 }
 
 export type SelectionItem =

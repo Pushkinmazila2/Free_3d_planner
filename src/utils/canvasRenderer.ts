@@ -101,7 +101,7 @@ function drawFurnitureSymbol(
       }
       ctx.restore();
     }
-  } else if (f.symbol === 'table_round' || f.symbol === 'custom_round') {
+  } else if (f.symbol === 'table_round' || f.symbol === 'custom_round' || f.symbol === 'stairs_spiral') {
     ctx.beginPath();
     ctx.ellipse(0, 0, hw, hd, 0, 0, Math.PI * 2);
     ctx.fill();
@@ -204,6 +204,41 @@ function drawFurnitureSymbol(
     ctx.lineTo(hw, hd);
     ctx.moveTo(hw, -hd);
     ctx.lineTo(-hw, hd);
+    ctx.stroke();
+  } else if (f.symbol === 'stairs_straight') {
+    const steps = 10;
+    const stepH = f.depth / steps;
+    ctx.beginPath();
+    for (let i = 1; i < steps; i++) {
+      const y = -hd + i * stepH;
+      ctx.moveTo(-hw, y);
+      ctx.lineTo(hw, y);
+    }
+    // Up arrow
+    ctx.moveTo(0, hd - 140);
+    ctx.lineTo(0, -hd + 140);
+    ctx.moveTo(-120, -hd + 280);
+    ctx.lineTo(0, -hd + 140);
+    ctx.lineTo(120, -hd + 280);
+    ctx.stroke();
+  } else if (f.symbol === 'stairs_spiral') {
+    const r = Math.min(hw, hd);
+    const poleR = Math.max(80, r * 0.16);
+    ctx.beginPath();
+    ctx.arc(0, 0, poleR, 0, Math.PI * 2);
+    for (let i = 0; i < 12; i++) {
+      const ang = (i * Math.PI * 2) / 12;
+      ctx.moveTo(Math.cos(ang) * poleR, Math.sin(ang) * poleR);
+      ctx.lineTo(Math.cos(ang) * r, Math.sin(ang) * r);
+    }
+    ctx.stroke();
+  } else if (f.symbol === 'elevator') {
+    ctx.strokeRect(-hw + 80, -hd + 80, f.width - 160, f.depth - 160);
+    ctx.beginPath();
+    ctx.moveTo(-hw + 80, -hd + 80);
+    ctx.lineTo(hw - 80, hd - 80);
+    ctx.moveTo(hw - 80, -hd + 80);
+    ctx.lineTo(-hw + 80, hd - 80);
     ctx.stroke();
   }
 
@@ -507,10 +542,11 @@ export function renderFloorPlan2D(opts: RenderOptions) {
       if (strip.points.length < 2) continue;
       const isSelected = hasSel('led', strip.id);
       ctx.save();
+      const bFactor = Math.max(0.1, Math.min(1, (strip.brightnessPercent ?? 100) / 100));
       // Glow halo
       ctx.strokeStyle = strip.color || '#fde047';
-      ctx.globalAlpha = isSelected ? 0.5 : 0.28;
-      ctx.lineWidth = 10 / zoom;
+      ctx.globalAlpha = (isSelected ? 0.6 : 0.35) * bFactor;
+      ctx.lineWidth = (6 + 8 * bFactor) / zoom;
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
       ctx.beginPath();
@@ -521,14 +557,14 @@ export function renderFloorPlan2D(opts: RenderOptions) {
       ctx.stroke();
 
       // Core dashed LED line
-      ctx.globalAlpha = 1;
+      ctx.globalAlpha = 0.35 + 0.65 * bFactor;
       ctx.strokeStyle = isSelected ? '#38bdf8' : strip.color || '#fde047';
       ctx.lineWidth = 3 / zoom;
       ctx.setLineDash([8 / zoom, 4 / zoom]);
       ctx.stroke();
       ctx.setLineDash([]);
 
-      // Length & Wattage badge at midpoint
+      // Length, Brightness & Wattage badge at midpoint
       let lenMm = 0;
       for (let i = 0; i < strip.points.length - 1; i++) {
         lenMm += Math.hypot(strip.points[i + 1].x - strip.points[i].x, strip.points[i + 1].y - strip.points[i].y);
@@ -536,10 +572,12 @@ export function renderFloorPlan2D(opts: RenderOptions) {
       const lenM = lenMm / 1000;
       const watts = lenM * strip.wattsPerMeter;
       const midPt = strip.points[Math.floor(strip.points.length / 2)];
+      ctx.globalAlpha = 1;
       ctx.fillStyle = strip.color || '#fde047';
       ctx.font = `700 ${Math.round(11 / zoom)}px Inter, sans-serif`;
       ctx.textAlign = 'center';
-      ctx.fillText(`LED ${lenM.toFixed(1)}м • ${Math.round(watts)}Вт`, midPt.x, midPt.y - 12 / zoom);
+      const brTxt = strip.brightnessPercent !== undefined ? ` • ${strip.brightnessPercent}%` : '';
+      ctx.fillText(`LED ${lenM.toFixed(1)}м • ${Math.round(watts)}Вт${brTxt}`, midPt.x, midPt.y - 12 / zoom);
       ctx.restore();
     }
   }

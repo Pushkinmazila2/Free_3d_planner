@@ -4,11 +4,10 @@ import { ObjectPart } from '../types/cad';
 export const EXTERNAL_AI_OBJECT_PROMPT = `Analyze the image or product URL I provide and extract its real-world physical dimensions, shape, structure, and price (if visible/listed) for a 2D/3D apartment floor plan CAD editor.
 Convert all dimensions to integer millimeters (mm). If exact dimensions are not explicitly listed, estimate realistic standard dimensions in mm.
 
-For simple objects, provide top-level widthMm, depthMm, heightMm, shape.
-For complex or multi-part objects (e.g. L-shaped sofa, table with legs, bunk bed, kitchen set with upper/lower cabinets, appliances with different heights/shapes), include a "parts" array where each part has its own shape, position offset from object center, elevation from floor (offsetZ), size, and color.
-
-Return ONLY valid JSON (no explanations, no extra text) matching this schema:
+1) For furniture/appliances/stairs/elevators (simple or multi-part):
+Return ONLY valid JSON matching:
 {
+  "type": "object",
   "name": "Short object name (2-4 words)",
   "widthMm": 1600,
   "depthMm": 900,
@@ -18,33 +17,39 @@ Return ONLY valid JSON (no explanations, no extra text) matching this schema:
   "price": 24990,
   "currency": "RUB",
   "parts": [
-    {
-      "shape": "rect",
-      "offsetX": 0,
-      "offsetY": 0,
-      "offsetZ": 700,
-      "widthMm": 1600,
-      "depthMm": 900,
-      "heightMm": 50,
-      "rotation": 0,
-      "color": "#a8a29e"
-    }
+    { "shape": "rect", "offsetX": 0, "offsetY": 0, "offsetZ": 700, "widthMm": 1600, "depthMm": 900, "heightMm": 50, "rotation": 0, "color": "#a8a29e" }
   ]
 }
 
-Rules:
-- "widthMm", "depthMm", "heightMm": overall bounding box in integer mm (100..10000)
-- "shape": "rect" or "round"
-- "color": hex color string (e.g. "#64748b")
-- "price": numeric price if present on the image/page, or omit/null if unknown
-- "currency": currency code/symbol (e.g. "RUB", "USD", "EUR") if price is present
-- "parts" (optional): array of sub-components; "offsetX"/"offsetY" are relative to object center (0,0) in mm, "offsetZ" is height from the floor in mm (>= 0).`;
+2) If the item is an LED strip light:
+Return ONLY valid JSON matching:
+{
+  "type": "led",
+  "name": "LED Strip Name",
+  "lengthMm": 5000,
+  "wattsPerMeter": 14.4,
+  "voltage": 24,
+  "lumensPerMeter": 1400,
+  "brightnessPercent": 100,
+  "color": "#fde047",
+  "pricePerMeter": 450,
+  "price": 2250,
+  "currency": "RUB"
+}`;
 
 export interface ParsedCustomObject extends FurnitureCatalogEntry {
+  kind?: 'object' | 'led';
   color?: string;
   parts?: ObjectPart[];
   price?: number;
   currency?: string;
+  // LED-specific fields when kind === 'led'
+  lengthMm?: number;
+  wattsPerMeter?: number;
+  voltage?: 12 | 24;
+  lumensPerMeter?: number;
+  brightnessPercent?: number;
+  pricePerMeter?: number;
 }
 
 function clampInt(val: unknown, min: number, max: number, fallback: number): number {
@@ -95,6 +100,55 @@ export function parseCustomObjectJson(raw: string): ParsedCustomObject[] {
     if (!item || typeof item !== 'object') continue;
     const obj = item as Record<string, unknown>;
     const name = String(obj.name || obj.label || obj.title || 'Свой объект').trim().slice(0, 48);
+
+    let price: number | undefined;
+    if (obj.price !== null && obj.price !== undefined && obj.price !== '') {
+      const numericPrice = typeof obj.price === 'string'
+        ? Number(obj.price.replace(/[^\d.,]/g, '').replace(',', '.'))
+        : Number(obj.price);
+      if (Number.isFinite(numericPrice) && numericPrice >= 0) {
+        price = numericPrice;
+      }
+    }
+    const currency = typeof obj.currency === 'string' && obj.currency.trim()
+      ? obj.currency.trim().toUpperCase().slice(0, 6)
+      : price !== undefined ? 'RUB' : undefined;
+
+    const isLed =
+      String(obj.type || '').toLowerCase() === 'led' ||
+      String(obj.shape || '').toLowerCase() === 'led' ||
+      obj.wattsPerMeter !== undefined;
+
+    if (isLed) {
+      const lengthMm = clampInt(obj.lengthMm ?? obj.length, 500, 50000, 4000);
+      const wattsPerMeter = Math.max(1, Number(obj.wattsPerMeter) || 14.4);
+      const voltage: 12 | 24 = Number(obj.voltage) === 12 ? 12 : 24;
+      const lumensPerMeter = obj.lumensPerMeter !== undefined ? clampInt(obj.lumensPerMeter, 50, 10000, 1200) : 1200;
+      const brightnessPercent = clampInt(obj.brightnessPercent ?? obj.brightness, 1, 100, 100);
+      const pricePerMeter = obj.pricePerMeter !== undefined ? Math.max(0, Number(obj.pricePerMeter) || 0) : undefined;
+      const ledColor = parseHexColor(obj.color, '#fde047');
+
+      results.push({
+        kind: 'led',
+        symbol: 'custom_rect',
+        label: name || 'LED-лента',
+        category: 'Мои объекты',
+        width: lengthMm,
+        depth: 40,
+        height: 20,
+        color: ledColor,
+        lengthMm,
+        wattsPerMeter,
+        voltage,
+        lumensPerMeter,
+        brightnessPercent,
+        pricePerMeter,
+        price,
+        currency,
+      });
+      continue;
+    }
+
     const mainColor = parseHexColor(obj.color, '#64748b');
 
     let parts: ObjectPart[] | undefined;
@@ -122,7 +176,6 @@ export function parseCustomObjectJson(raw: string): ParsedCustomObject[] {
     let depth = clampInt(obj.depthMm ?? obj.depth ?? obj.lengthMm ?? obj.length, 50, 10000, 600);
     let height = clampInt(obj.heightMm ?? obj.height, 30, 5000, 750);
 
-    // Derive overall bounding box if parts are provided and top-level dims were omitted
     if (parts && parts.length > 0) {
       let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity, maxZ = 0;
       for (const pt of parts) {
@@ -139,20 +192,8 @@ export function parseCustomObjectJson(raw: string): ParsedCustomObject[] {
 
     const shape = String(obj.shape || 'rect').toLowerCase() === 'round' ? 'custom_round' : 'custom_rect';
 
-    let price: number | undefined;
-    if (obj.price !== null && obj.price !== undefined && obj.price !== '') {
-      const numericPrice = typeof obj.price === 'string'
-        ? Number(obj.price.replace(/[^\d.,]/g, '').replace(',', '.'))
-        : Number(obj.price);
-      if (Number.isFinite(numericPrice) && numericPrice >= 0) {
-        price = numericPrice;
-      }
-    }
-    const currency = typeof obj.currency === 'string' && obj.currency.trim()
-      ? obj.currency.trim().toUpperCase().slice(0, 6)
-      : price !== undefined ? 'RUB' : undefined;
-
     results.push({
+      kind: 'object',
       symbol: shape,
       label: name || 'Свой объект',
       category: 'Мои объекты',

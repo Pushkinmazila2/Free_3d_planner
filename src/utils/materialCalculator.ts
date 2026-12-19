@@ -1,5 +1,10 @@
 import { DetectedRoom, FloorPlanState, LedStrip } from '../types/cad';
-import { wallLength } from './geometry';
+import { getOpeningWorldGeometry, pointInPolygon, wallLength } from './geometry';
+
+export type CalculatorScope =
+  | { mode: 'all' }
+  | { mode: 'room'; roomId: string }
+  | { mode: 'wall'; wallId: string; bothSides: boolean };
 
 export type SurfaceKind = 'walls' | 'ceiling' | 'floor';
 
@@ -67,18 +72,64 @@ export interface PlanSurfaceAreas {
 
 export function computePlanSurfaceAreas(
   plan: FloorPlanState,
-  rooms: DetectedRoom[]
+  rooms: DetectedRoom[],
+  scope: CalculatorScope = { mode: 'all' }
 ): PlanSurfaceAreas {
-  const floorAreaSqM = rooms.reduce((sum, r) => sum + r.areaSqM, 0);
-  const ceilingAreaSqM = floorAreaSqM;
-
   const avgWallHeightM =
     plan.walls.length > 0
       ? plan.walls.reduce((s, w) => s + w.height, 0) / plan.walls.length / 1000
       : 2.7;
 
-  // Use closed room perimeters when rooms exist (exact interior wall surface);
-  // otherwise fall back to total wall lengths * height
+  if (scope.mode === 'wall') {
+    const wall = plan.walls.find((w) => w.id === scope.wallId);
+    if (!wall) {
+      return { floorAreaSqM: 0, ceilingAreaSqM: 0, grossWallAreaSqM: 0, openingsAreaSqM: 0, netWallAreaSqM: 0 };
+    }
+    const sides = scope.bothSides ? 2 : 1;
+    const grossWallAreaSqM = (wallLength(wall) / 1000) * (wall.height / 1000) * sides;
+    const openingsAreaSqM =
+      plan.openings
+        .filter((op) => op.wallId === wall.id)
+        .reduce((sum, op) => sum + (op.width / 1000) * (op.height / 1000), 0) * sides;
+    return {
+      floorAreaSqM: 0,
+      ceilingAreaSqM: 0,
+      grossWallAreaSqM,
+      openingsAreaSqM,
+      netWallAreaSqM: Math.max(0, grossWallAreaSqM - openingsAreaSqM),
+    };
+  }
+
+  if (scope.mode === 'room') {
+    const room = rooms.find((r) => r.id === scope.roomId);
+    if (!room) {
+      return { floorAreaSqM: 0, ceilingAreaSqM: 0, grossWallAreaSqM: 0, openingsAreaSqM: 0, netWallAreaSqM: 0 };
+    }
+    const grossWallAreaSqM = room.perimeterM * avgWallHeightM;
+    // Subtract openings that sit on walls adjacent to this room (within 300mm of room polygon)
+    const openingsAreaSqM = plan.openings.reduce((sum, op) => {
+      const w = plan.walls.find((x) => x.id === op.wallId);
+      if (!w) return sum;
+      const g = getOpeningWorldGeometry(op, w);
+      const probeA = { x: g.cx + g.nx * 250, y: g.cy + g.ny * 250 };
+      const probeB = { x: g.cx - g.nx * 250, y: g.cy - g.ny * 250 };
+      if (pointInPolygon(probeA, room.points) || pointInPolygon(probeB, room.points)) {
+        return sum + (op.width / 1000) * (op.height / 1000);
+      }
+      return sum;
+    }, 0);
+    return {
+      floorAreaSqM: room.areaSqM,
+      ceilingAreaSqM: room.areaSqM,
+      grossWallAreaSqM,
+      openingsAreaSqM,
+      netWallAreaSqM: Math.max(0, grossWallAreaSqM - openingsAreaSqM),
+    };
+  }
+
+  const floorAreaSqM = rooms.reduce((sum, r) => sum + r.areaSqM, 0);
+  const ceilingAreaSqM = floorAreaSqM;
+
   let grossWallAreaSqM = 0;
   if (rooms.length > 0) {
     grossWallAreaSqM = rooms.reduce((sum, r) => sum + r.perimeterM * avgWallHeightM, 0);
@@ -131,9 +182,10 @@ export interface CalculatorSummary {
 export function calculateMaterialEstimates(
   plan: FloorPlanState,
   rooms: DetectedRoom[],
-  config: CalculatorConfig
+  config: CalculatorConfig,
+  scope: CalculatorScope = { mode: 'all' }
 ): CalculatorSummary {
-  const areas = computePlanSurfaceAreas(plan, rooms);
+  const areas = computePlanSurfaceAreas(plan, rooms, scope);
   const areaByKind: Record<SurfaceKind, number> = {
     walls: areas.netWallAreaSqM,
     ceiling: areas.ceilingAreaSqM,

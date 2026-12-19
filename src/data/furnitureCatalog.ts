@@ -3,7 +3,7 @@ import { FurnitureSymbolType, ObjectPart } from '../types/cad';
 export interface FurnitureCatalogEntry {
   symbol: FurnitureSymbolType;
   label: string;
-  category: 'Спальня' | 'Гостиная' | 'Кухня' | 'Санузел' | 'Хранение и офис' | 'Мои объекты';
+  category: 'Спальня' | 'Гостиная' | 'Кухня' | 'Санузел' | 'Хранение и офис' | 'Лестницы и лифты' | 'Мои объекты';
   width: number; // mm
   depth: number; // mm
   height: number; // mm
@@ -31,4 +31,7 @@ export const FURNITURE_CATALOG: FurnitureCatalogEntry[] = [
   { symbol: 'bathtub', label: 'Ванна', category: 'Санузел', width: 1700, depth: 750, height: 550 },
   { symbol: 'shower', label: 'Душевая кабина', category: 'Санузел', width: 900, depth: 900, height: 2100 },
   { symbol: 'washer', label: 'Стиральная машина', category: 'Санузел', width: 600, depth: 600, height: 850 },
+  { symbol: 'stairs_straight', label: 'Прямая лестница', category: 'Лестницы и лифты', width: 1000, depth: 3000, height: 2700 },
+  { symbol: 'stairs_spiral', label: 'Круговая лестница', category: 'Лестницы и лифты', width: 1600, depth: 1600, height: 2700 },
+  { symbol: 'elevator', label: 'Лифт', category: 'Лестницы и лифты', width: 1500, depth: 1500, height: 2700 },
 ];

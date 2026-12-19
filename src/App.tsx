@@ -33,6 +33,7 @@ import {
 import {
   DEFAULT_EXPORT_OPTIONS,
   ExportOptions,
+  FloorLevel,
   FloorPlanState,
   LayerVisibility,
   Point,
@@ -53,6 +54,7 @@ import {
   calculateLedPowerSummary,
   calculateMaterialEstimates,
   CalculatorConfig,
+  CalculatorScope,
   DEFAULT_CALCULATOR_CONFIG,
   ledStripLengthM,
   pickStandardPsuWatts,
@@ -63,6 +65,9 @@ import {
   formatArea,
   formatLength,
   getRoomContents,
+  uid,
+  wallLength,
+} from './utils/geometry';
   recomputeOpeningsForUpdatedWalls,
   wallAngleDeg,
   wallLength,
@@ -147,6 +152,7 @@ export function App() {
   const [exportOptions, setExportOptions] = useState<ExportOptions>(DEFAULT_EXPORT_OPTIONS);
   const [calcOpen, setCalcOpen] = useState(false);
   const [calcConfig, setCalcConfig] = useState<CalculatorConfig>(DEFAULT_CALCULATOR_CONFIG);
+  const [calcScope, setCalcScope] = useState<CalculatorScope>({ mode: 'all' });
   const [ledReservePercent, setLedReservePercent] = useState<number>(25);
   const [expandedRoomIdx, setExpandedRoomIdx] = useState<number | null>(0);
   const [expandedRoomObjectId, setExpandedRoomObjectId] = useState<string | null>(null);
@@ -200,8 +206,8 @@ export function App() {
     [rooms]
   );
   const calcSummary = useMemo(
-    () => calculateMaterialEstimates(plan, rooms, calcConfig),
-    [plan, rooms, calcConfig]
+    () => calculateMaterialEstimates(plan, rooms, calcConfig, calcScope),
+    [plan, rooms, calcConfig, calcScope]
   );
   const ledSummary = useMemo(
     () => calculateLedPowerSummary(plan.ledStrips || [], ledReservePercent),
@@ -444,17 +450,147 @@ export function App() {
     try {
       setCustomJsonError(null);
       const parsed = parseCustomObjectJson(customJsonInput);
-      const nextCustom = [...parsed, ...customObjects];
-      setCustomObjects(nextCustom);
-      localStorage.setItem('plandraft_custom_objects', JSON.stringify(nextCustom));
-      setSelectedFurnitureTemplate(parsed[0]);
-      setTool('furniture');
+      const ledItems = parsed.filter((x) => x.kind === 'led');
+      const objItems = parsed.filter((x) => x.kind !== 'led');
+
+      if (objItems.length > 0) {
+        const nextCustom = [...objItems, ...customObjects];
+        setCustomObjects(nextCustom);
+        localStorage.setItem('plandraft_custom_objects', JSON.stringify(nextCustom));
+        setSelectedFurnitureTemplate(objItems[0]);
+        setTool('furniture');
+      }
+
+      if (ledItems.length > 0) {
+        const newStrips = ledItems.map((l, idx) => ({
+          id: uid('led'),
+          label: l.label,
+          points: [
+            { x: 1000, y: 1000 + idx * 400 },
+            { x: 1000 + (l.lengthMm ?? 4000), y: 1000 + idx * 400 },
+          ],
+          wattsPerMeter: l.wattsPerMeter ?? 14.4,
+          voltage: l.voltage ?? 24,
+          color: l.color || '#fde047',
+          brightnessPercent: l.brightnessPercent ?? 100,
+          lumensPerMeter: l.lumensPerMeter ?? 1200,
+          elevationMm: 2620,
+          pricePerMeter: l.pricePerMeter,
+          price: l.price,
+        }));
+        updatePlan((prev) => ({
+          ...prev,
+          ledStrips: [...(prev.ledStrips || []), ...newStrips],
+        }));
+        setSelection([{ kind: 'led', id: newStrips[0].id }]);
+      }
+
       setCustomJsonInput('');
       setCustomModalOpen(false);
-      notify(`Добавлено объектов: ${parsed.length} (в «Мои объекты»)`);
+      notify(
+        ledItems.length > 0 && objItems.length === 0
+          ? `Добавлено LED-лент на план: ${ledItems.length}`
+          : `Добавлено объектов: ${parsed.length}`
+      );
     } catch (err) {
       setCustomJsonError(err instanceof Error ? err.message : 'Некорректный JSON');
     }
+  };
+
+  // Multi-floor helpers
+  const floorsList: FloorLevel[] = useMemo(() => {
+    if (plan.floors && plan.floors.length > 0) return plan.floors;
+    return [
+      {
+        id: 'floor_1',
+        name: '1 этаж',
+        elevationMm: 0,
+        ceilingHeightMm: 2700,
+        walls: plan.walls,
+        openings: plan.openings,
+        furniture: plan.furniture,
+        ledStrips: plan.ledStrips || [],
+        dimensions: plan.dimensions,
+        labels: plan.labels,
+        underlay: plan.underlay,
+      },
+    ];
+  }, [plan]);
+  const activeFloorId = plan.activeFloorId || floorsList[0].id;
+
+  const syncCurrentToFloor = (p: FloorPlanState): FloorLevel[] => {
+    const baseFloors = p.floors && p.floors.length > 0 ? p.floors : floorsList;
+    const curId = p.activeFloorId || baseFloors[0].id;
+    return baseFloors.map((fl) =>
+      fl.id === curId
+        ? {
+            ...fl,
+            walls: p.walls,
+            openings: p.openings,
+            furniture: p.furniture,
+            ledStrips: p.ledStrips || [],
+            dimensions: p.dimensions,
+            labels: p.labels,
+            underlay: p.underlay,
+          }
+        : fl
+    );
+  };
+
+  const switchFloor = (targetId: string) => {
+    if (targetId === activeFloorId) return;
+    updatePlan((p) => {
+      const updated = syncCurrentToFloor(p);
+      const target = updated.find((fl) => fl.id === targetId);
+      if (!target) return p;
+      return {
+        ...p,
+        floors: updated,
+        activeFloorId: target.id,
+        walls: target.walls,
+        openings: target.openings,
+        furniture: target.furniture,
+        ledStrips: target.ledStrips || [],
+        dimensions: target.dimensions,
+        labels: target.labels,
+        underlay: target.underlay,
+      };
+    });
+    setSelection([]);
+  };
+
+  const addFloor = () => {
+    updatePlan((p) => {
+      const updated = syncCurrentToFloor(p);
+      const nextNum = updated.length + 1;
+      const newFloor: FloorLevel = {
+        id: uid('floor'),
+        name: `${nextNum} этаж`,
+        elevationMm: (nextNum - 1) * 2850,
+        ceilingHeightMm: 2700,
+        walls: [],
+        openings: [],
+        furniture: [],
+        ledStrips: [],
+        dimensions: [],
+        labels: [],
+        underlay: null,
+      };
+      return {
+        ...p,
+        floors: [...updated, newFloor],
+        activeFloorId: newFloor.id,
+        walls: [],
+        openings: [],
+        furniture: [],
+        ledStrips: [],
+        dimensions: [],
+        labels: [],
+        underlay: null,
+      };
+    });
+    setSelection([]);
+    notify('Добавлен новый этаж');
   };
 
   return (
@@ -483,6 +619,24 @@ export function App() {
         </div>
 
         <div className="topbar-group">
+          <div className="segmented" title="Этажи">
+            <select
+              className="select-ctrl"
+              style={{ height: 24, border: 'none', background: 'transparent' }}
+              value={activeFloorId}
+              onChange={(e) => switchFloor(e.target.value)}
+            >
+              {floorsList.map((fl) => (
+                <option key={fl.id} value={fl.id} style={{ background: '#111827' }}>
+                  {fl.name}
+                </option>
+              ))}
+            </select>
+            <button onClick={addFloor} title="Добавить этаж" style={{ padding: '0 7px' }}>
+              + Этаж
+            </button>
+          </div>
+
           <div className="segmented" title="Режим просмотра">
             <button className={viewMode === '2d' ? 'active' : ''} onClick={() => setViewMode('2d')}>
               2D
@@ -1137,6 +1291,25 @@ export function App() {
                   />
                 </div>
                 <div className="field-row">
+                  <label>От пола (мм)</label>
+                  <input
+                    className="field-input"
+                    type="number"
+                    step={50}
+                    min={0}
+                    value={selectedFurniture.elevationMm ?? 0}
+                    onChange={(e) => {
+                      const val = Math.max(0, Number(e.target.value) || 0);
+                      updatePlan((p) => ({
+                        ...p,
+                        furniture: p.furniture.map((f) =>
+                          f.id === selectedFurniture.id ? { ...f, elevationMm: val } : f
+                        ),
+                      }));
+                    }}
+                  />
+                </div>
+                <div className="field-row">
                   <label>Цвет</label>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
                     {['#64748b', '#a8a29e', '#92400e', '#1e40af', '#065f46', '#9f1239'].map((hex) => (
@@ -1325,6 +1498,44 @@ export function App() {
                       }));
                     }}
                     style={{ width: 28, height: 24, border: 'none', background: 'transparent', cursor: 'pointer' }}
+                  />
+                </div>
+                <div className="field-row">
+                  <label>Яркость ({selectedLed.brightnessPercent ?? 100}%)</label>
+                  <input
+                    type="range"
+                    min={10}
+                    max={100}
+                    step={5}
+                    value={selectedLed.brightnessPercent ?? 100}
+                    onChange={(e) => {
+                      const val = Number(e.target.value) || 100;
+                      updatePlan((p) => ({
+                        ...p,
+                        ledStrips: (p.ledStrips || []).map((s) =>
+                          s.id === selectedLed.id ? { ...s, brightnessPercent: val } : s
+                        ),
+                      }));
+                    }}
+                  />
+                </div>
+                <div className="field-row">
+                  <label>Поток (лм/м)</label>
+                  <input
+                    className="field-input"
+                    type="number"
+                    min={50}
+                    step={50}
+                    value={selectedLed.lumensPerMeter ?? 1200}
+                    onChange={(e) => {
+                      const val = Math.max(50, Number(e.target.value) || 1200);
+                      updatePlan((p) => ({
+                        ...p,
+                        ledStrips: (p.ledStrips || []).map((s) =>
+                          s.id === selectedLed.id ? { ...s, lumensPerMeter: val } : s
+                        ),
+                      }));
+                    }}
                   />
                 </div>
                 <div className="field-row">
@@ -1754,7 +1965,25 @@ export function App() {
                                           />
                                         </label>
                                       </div>
-                                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 4 }}>
+                                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 4 }}>
+                                        <label style={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
+                                          <span style={{ color: 'var(--text-muted)', fontSize: 10 }}>От пола (мм)</span>
+                                          <input
+                                            className="field-input"
+                                            style={{ width: '100%', height: 22, fontSize: 11 }}
+                                            type="number"
+                                            step={50}
+                                            min={0}
+                                            value={item.elevationMm ?? 0}
+                                            onChange={(e) => {
+                                              const v = Math.max(0, Number(e.target.value) || 0);
+                                              updatePlan((p) => ({
+                                                ...p,
+                                                furniture: p.furniture.map((f) => (f.id === item.id ? { ...f, elevationMm: v } : f)),
+                                              }));
+                                            }}
+                                          />
+                                        </label>
                                         <label style={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
                                           <span style={{ color: 'var(--text-muted)', fontSize: 10 }}>Поворот (°)</span>
                                           <input
@@ -2005,6 +2234,76 @@ export function App() {
                   <X size={14} />
                 </button>
               </div>
+            </div>
+
+            {/* Calculation Scope selector: Whole plan / Room / Single Wall */}
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center', background: 'var(--bg-panel-elevated)', padding: '8px 10px', borderRadius: 8 }}>
+              <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-secondary)' }}>Область расчёта:</span>
+              <div className="segmented">
+                <button
+                  className={calcScope.mode === 'all' ? 'active' : ''}
+                  onClick={() => setCalcScope({ mode: 'all' })}
+                >
+                  Вся квартира
+                </button>
+                <button
+                  className={calcScope.mode === 'room' ? 'active' : ''}
+                  disabled={rooms.length === 0}
+                  onClick={() => rooms[0] && setCalcScope({ mode: 'room', roomId: rooms[0].id })}
+                >
+                  Комната
+                </button>
+                <button
+                  className={calcScope.mode === 'wall' ? 'active' : ''}
+                  disabled={plan.walls.length === 0}
+                  onClick={() => plan.walls[0] && setCalcScope({ mode: 'wall', wallId: plan.walls[0].id, bothSides: false })}
+                >
+                  1 стена
+                </button>
+              </div>
+
+              {calcScope.mode === 'room' && rooms.length > 0 && (
+                <select
+                  className="select-ctrl"
+                  style={{ height: 28 }}
+                  value={calcScope.roomId}
+                  onChange={(e) => setCalcScope({ mode: 'room', roomId: e.target.value })}
+                >
+                  {rooms.map((r, idx) => {
+                    const { name } = getRoomContents(r, plan.furniture, plan.labels);
+                    return (
+                      <option key={r.id} value={r.id}>
+                        {name || `Помещение ${idx + 1}`} ({r.areaSqM.toFixed(1)} м²)
+                      </option>
+                    );
+                  })}
+                </select>
+              )}
+
+              {calcScope.mode === 'wall' && plan.walls.length > 0 && (
+                <>
+                  <select
+                    className="select-ctrl"
+                    style={{ height: 28 }}
+                    value={calcScope.wallId}
+                    onChange={(e) => setCalcScope({ ...calcScope, wallId: e.target.value })}
+                  >
+                    {plan.walls.map((w, idx) => (
+                      <option key={w.id} value={w.id}>
+                        Стена {idx + 1} ({(wallLength(w) / 1000).toFixed(2)} м)
+                      </option>
+                    ))}
+                  </select>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 12, cursor: 'pointer' }}>
+                    <input
+                      type="checkbox"
+                      checked={calcScope.bothSides}
+                      onChange={(e) => setCalcScope({ ...calcScope, bothSides: e.target.checked })}
+                    />
+                    <span>С 2-х сторон</span>
+                  </label>
+                </>
+              )}
             </div>
 
             {/* Auto-detected areas summary */}
