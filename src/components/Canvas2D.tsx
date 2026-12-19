@@ -8,10 +8,13 @@ import {
   DetectedRoom,
 } from '../types/cad';
 import {
+  computeNearestClearances,
   dist,
+  getFurnitureAabb,
   getOpeningWorldGeometry,
   projectPointOnSegment,
   snapPoint,
+  SnapResult,
   uid,
   wallLength,
 } from '../utils/geometry';
@@ -69,12 +72,18 @@ export const Canvas2D: React.FC<Canvas2DProps> = ({
   const [dimStart, setDimStart] = useState<Point | null>(null);
   const [calibratePts, setCalibratePts] = useState<Point[]>([]);
   const [cursorWorld, setCursorWorld] = useState<Point | null>(null);
-  const [snapInfo, setSnapInfo] = useState<{ point: Point; kind: 'endpoint' | 'ortho' | 'grid' | 'none' } | null>(null);
+  const [snapInfo, setSnapInfo] = useState<{
+    point: Point;
+    kind: SnapResult['snappedTo'];
+    guides?: Array<{ from: Point; to: Point }>;
+  } | null>(null);
+  const [hovered, setHovered] = useState<SelectionTarget>(null);
+  const [marqueeBox, setMarqueeBox] = useState<{ start: Point; end: Point } | null>(null);
   const [typedLength, setTypedLength] = useState<string>('');
 
   // Dragging state
   const dragRef = useRef<{
-    mode: 'pan' | 'move_furniture' | 'move_label' | 'move_wall_ep1' | 'move_wall_ep2' | 'move_wall' | 'move_opening' | null;
+    mode: 'pan' | 'marquee' | 'move_furniture' | 'move_label' | 'move_wall_ep1' | 'move_wall_ep2' | 'move_wall' | 'move_opening' | null;
     startScreen: Point;
     startWorld: Point;
     startPan: Point;
@@ -170,6 +179,14 @@ export const Canvas2D: React.FC<Canvas2DProps> = ({
       if (!ctx) return;
       ctx.save();
       ctx.scale(dpr, dpr);
+      const selectedFurn =
+        selection?.kind === 'furniture'
+          ? plan.furniture.find((f) => f.id === selection.id)
+          : undefined;
+      const clearanceRays = selectedFurn
+        ? computeNearestClearances(getFurnitureAabb(selectedFurn), plan.walls, plan.furniture, selectedFurn.id)
+        : undefined;
+
       renderFloorPlan2D({
         ctx,
         width: w,
@@ -181,6 +198,9 @@ export const Canvas2D: React.FC<Canvas2DProps> = ({
         rooms,
         layers,
         selection,
+        hovered: tool === 'select' ? hovered : null,
+        marqueeBox,
+        clearanceRays,
         theme: 'blueprint',
         underlayImgElement: underlayImgRef.current,
         draftWallStart,
@@ -202,6 +222,9 @@ export const Canvas2D: React.FC<Canvas2DProps> = ({
     rooms,
     layers,
     selection,
+    hovered,
+    marqueeBox,
+    tool,
     zoom,
     pan,
     draftWallStart,
@@ -307,7 +330,16 @@ export const Canvas2D: React.FC<Canvas2DProps> = ({
     if (tool === 'select') {
       const hit = hitTest(rawWorld);
       onSelect(hit);
-      if (!hit) return;
+      if (!hit) {
+        dragRef.current = {
+          mode: 'marquee',
+          startScreen: { x: e.clientX, y: e.clientY },
+          startWorld: rawWorld,
+          startPan: pan,
+        };
+        setMarqueeBox({ start: rawWorld, end: rawWorld });
+        return;
+      }
 
       if (hit.kind === 'wall') {
         const w = plan.walls.find((x) => x.id === hit.id);
@@ -524,9 +556,23 @@ export const Canvas2D: React.FC<Canvas2DProps> = ({
       orthoEnabled,
     });
     setCursorWorld(snapped.point);
-    setSnapInfo({ point: snapped.point, kind: snapped.snappedTo });
+    setSnapInfo({ point: snapped.point, kind: snapped.snappedTo, guides: snapped.guides });
 
-    if (!drag.mode || !drag.targetId) return;
+    if (drag.mode === 'marquee') {
+      setMarqueeBox({ start: drag.startWorld, end: rawWorld });
+      return;
+    }
+
+    if (!drag.mode) {
+      if (tool === 'select') {
+        setHovered(hitTest(rawWorld));
+      } else if (hovered) {
+        setHovered(null);
+      }
+      return;
+    }
+
+    if (!drag.targetId) return;
 
     if (drag.mode === 'move_furniture' && drag.origPos) {
       const dx = snapped.point.x - drag.startWorld.x;
@@ -569,8 +615,35 @@ export const Canvas2D: React.FC<Canvas2DProps> = ({
         false
       );
     } else if (drag.mode === 'move_wall' && drag.origWall) {
-      const dx = Math.round((rawWorld.x - drag.startWorld.x) / 50) * 50;
-      const dy = Math.round((rawWorld.y - drag.startWorld.y) / 50) * 50;
+      const rawDx = rawWorld.x - drag.startWorld.x;
+      const rawDy = rawWorld.y - drag.startWorld.y;
+      const otherWalls = plan.walls.filter((w) => w.id !== drag.targetId);
+      const ep1Candidate = { x: drag.origWall.x1 + rawDx, y: drag.origWall.y1 + rawDy };
+      const ep2Candidate = { x: drag.origWall.x2 + rawDx, y: drag.origWall.y2 + rawDy };
+      const snap1 = snapPoint(ep1Candidate, otherWalls, {
+        snapGrid,
+        gridSizeMm,
+        snapEndpoints,
+        endpointRadiusMm: Math.max(180, 14 / zoom),
+      });
+      const snap2 = snapPoint(ep2Candidate, otherWalls, {
+        snapGrid,
+        gridSizeMm,
+        snapEndpoints,
+        endpointRadiusMm: Math.max(180, 14 / zoom),
+      });
+      let dx = rawDx;
+      let dy = rawDy;
+      if (snap1.snappedTo === 'endpoint' || snap1.snappedTo === 'wall') {
+        dx = snap1.point.x - drag.origWall.x1;
+        dy = snap1.point.y - drag.origWall.y1;
+      } else if (snap2.snappedTo === 'endpoint' || snap2.snappedTo === 'wall') {
+        dx = snap2.point.x - drag.origWall.x2;
+        dy = snap2.point.y - drag.origWall.y2;
+      } else if (snapGrid) {
+        dx = Math.round(rawDx / gridSizeMm) * gridSizeMm;
+        dy = Math.round(rawDy / gridSizeMm) * gridSizeMm;
+      }
       onChangePlan(
         (prev) => ({
           ...prev,
@@ -584,22 +657,54 @@ export const Canvas2D: React.FC<Canvas2DProps> = ({
       );
     } else if (drag.mode === 'move_opening') {
       onChangePlan(
-        (prev) => ({
-          ...prev,
-          openings: prev.openings.map((o) => {
-            if (o.id !== drag.targetId) return o;
-            const w = prev.walls.find((x) => x.id === o.wallId);
-            if (!w) return o;
+        (prev) => {
+          let bestWallId: string | null = null;
+          let bestT = 0.5;
+          let bestDist = Math.max(550, 35 / zoom);
+          for (const w of prev.walls) {
             const proj = projectPointOnSegment(rawWorld, { x: w.x1, y: w.y1 }, { x: w.x2, y: w.y2 });
-            return { ...o, offset: Math.max(0.08, Math.min(0.92, proj.t)) };
-          }),
-        }),
+            if (proj.distance < bestDist) {
+              bestDist = proj.distance;
+              bestWallId = w.id;
+              bestT = Math.max(0.08, Math.min(0.92, proj.t));
+            }
+          }
+          if (!bestWallId) return prev;
+          return {
+            ...prev,
+            openings: prev.openings.map((o) =>
+              o.id === drag.targetId ? { ...o, wallId: bestWallId!, offset: bestT } : o
+            ),
+          };
+        },
         false
       );
     }
   };
 
   const handleMouseUp = () => {
+    if (dragRef.current.mode === 'marquee' && marqueeBox) {
+      const minX = Math.min(marqueeBox.start.x, marqueeBox.end.x);
+      const maxX = Math.max(marqueeBox.start.x, marqueeBox.end.x);
+      const minY = Math.min(marqueeBox.start.y, marqueeBox.end.y);
+      const maxY = Math.max(marqueeBox.start.y, marqueeBox.end.y);
+      if (maxX - minX > 50 || maxY - minY > 50) {
+        const inside = (x: number, y: number) => x >= minX && x <= maxX && y >= minY && y <= maxY;
+        const foundFurn = plan.furniture.find((f) => inside(f.x, f.y));
+        if (foundFurn) {
+          onSelect({ kind: 'furniture', id: foundFurn.id });
+        } else {
+          const foundLabel = plan.labels.find((l) => inside(l.x, l.y));
+          if (foundLabel) {
+            onSelect({ kind: 'label', id: foundLabel.id });
+          } else {
+            const foundWall = plan.walls.find((w) => inside((w.x1 + w.x2) / 2, (w.y1 + w.y2) / 2));
+            if (foundWall) onSelect({ kind: 'wall', id: foundWall.id });
+          }
+        }
+      }
+      setMarqueeBox(null);
+    }
     dragRef.current.mode = null;
   };
 

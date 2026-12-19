@@ -7,6 +7,8 @@ import {
   SelectionTarget,
 } from '../types/cad';
 import {
+  ClearanceRay,
+  computeRelativeWallAngle,
   formatArea,
   formatLength,
   getOpeningWorldGeometry,
@@ -24,6 +26,9 @@ export interface RenderOptions {
   rooms: DetectedRoom[];
   layers: LayerVisibility;
   selection: SelectionTarget;
+  hovered?: SelectionTarget;
+  marqueeBox?: { start: Point; end: Point } | null;
+  clearanceRays?: ClearanceRay[];
   theme: 'blueprint' | 'light';
   underlayImgElement?: HTMLImageElement | null;
   draftWallStart?: Point | null;
@@ -31,7 +36,11 @@ export interface RenderOptions {
   rectStart?: Point | null;
   dimStart?: Point | null;
   calibratePts?: Point[];
-  snapIndicator?: { point: Point; kind: 'endpoint' | 'ortho' | 'grid' | 'none' } | null;
+  snapIndicator?: {
+    point: Point;
+    kind: 'endpoint' | 'wall' | 'ortho' | 'grid' | 'none';
+    guides?: Array<{ from: Point; to: Point }>;
+  } | null;
 }
 
 function drawFurnitureSymbol(
@@ -145,6 +154,9 @@ export function renderFloorPlan2D(opts: RenderOptions) {
     rooms,
     layers,
     selection,
+    hovered,
+    marqueeBox,
+    clearanceRays,
     theme,
     underlayImgElement,
     draftWallStart,
@@ -423,14 +435,54 @@ export function renderFloorPlan2D(opts: RenderOptions) {
 
     const len = Math.hypot(draftCursor.x - draftWallStart.x, draftCursor.y - draftWallStart.y);
     if (len > 20) {
-      ctx.fillStyle = '#38bdf8';
-      ctx.font = '700 180px Inter, sans-serif';
+      const angInfo = computeRelativeWallAngle(draftWallStart, draftCursor, plan.walls);
+
+      // Angle arc at start vertex
+      const arcR = Math.min(550, Math.max(220, len * 0.3));
+      ctx.save();
+      ctx.strokeStyle = '#fbbf24';
+      ctx.lineWidth = 2 / zoom;
+      ctx.beginPath();
+      let aStart = angInfo.refAngleRad;
+      let aEnd = angInfo.newAngleRad;
+      let diff = aEnd - aStart;
+      while (diff > Math.PI) diff -= Math.PI * 2;
+      while (diff < -Math.PI) diff += Math.PI * 2;
+      ctx.arc(draftWallStart.x, draftWallStart.y, arcR, aStart, aStart + diff, diff < 0);
+      ctx.stroke();
+
+      // Reference ray if relative to horizontal
+      if (!angInfo.isRelative) {
+        ctx.setLineDash([4 / zoom, 4 / zoom]);
+        ctx.strokeStyle = 'rgba(251, 191, 36, 0.5)';
+        ctx.beginPath();
+        ctx.moveTo(draftWallStart.x, draftWallStart.y);
+        ctx.lineTo(draftWallStart.x + arcR * 1.25, draftWallStart.y);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+
+      // Dimension + Angle badge
+      const midX = (draftWallStart.x + draftCursor.x) / 2;
+      const midY = (draftWallStart.y + draftCursor.y) / 2 - 170;
+      const badgeText = `${formatLength(len, plan.units)}  •  ∠ ${angInfo.angleDeg.toFixed(1)}°${angInfo.isRelative ? ' (отн.)' : ''}`;
+      ctx.font = `700 ${Math.round(13 / zoom)}px Inter, sans-serif`;
+      const tw = ctx.measureText(badgeText).width;
+      const padX = 8 / zoom;
+      const boxH = 22 / zoom;
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.9)';
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 1.5 / zoom;
+      ctx.beginPath();
+      ctx.roundRect(midX - tw / 2 - padX, midY - boxH / 2, tw + padX * 2, boxH, 5 / zoom);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = '#f8fafc';
       ctx.textAlign = 'center';
-      ctx.fillText(
-        formatLength(len, plan.units),
-        (draftWallStart.x + draftCursor.x) / 2,
-        (draftWallStart.y + draftCursor.y) / 2 - 140
-      );
+      ctx.textBaseline = 'middle';
+      ctx.fillText(badgeText, midX, midY);
+      ctx.restore();
     }
   }
 
@@ -482,13 +534,152 @@ export function renderFloorPlan2D(opts: RenderOptions) {
     }
   }
 
-  // 10. Snap indicator
+  // 10. Alignment guides & Snap indicator
+  if (snapIndicator?.guides) {
+    ctx.save();
+    ctx.strokeStyle = 'rgba(16, 185, 129, 0.65)';
+    ctx.lineWidth = 1.5 / zoom;
+    ctx.setLineDash([6 / zoom, 5 / zoom]);
+    for (const g of snapIndicator.guides) {
+      ctx.beginPath();
+      ctx.moveTo(g.from.x, g.from.y);
+      ctx.lineTo(g.to.x, g.to.y);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
   if (snapIndicator && snapIndicator.kind !== 'none') {
     const p = snapIndicator.point;
-    ctx.strokeStyle = snapIndicator.kind === 'endpoint' ? '#10b981' : '#38bdf8';
+    ctx.strokeStyle =
+      snapIndicator.kind === 'endpoint'
+        ? '#10b981'
+        : snapIndicator.kind === 'wall'
+        ? '#f59e0b'
+        : '#38bdf8';
     ctx.lineWidth = 2 / zoom;
     const r = 7 / zoom;
     ctx.strokeRect(p.x - r, p.y - r, r * 2, r * 2);
+  }
+
+  // 11. Nearest clearance rays (straight-line distance to nearest walls/objects)
+  if (clearanceRays && clearanceRays.length > 0) {
+    ctx.save();
+    for (const ray of clearanceRays) {
+      ctx.strokeStyle = '#f59e0b';
+      ctx.lineWidth = 1.5 / zoom;
+      ctx.setLineDash([5 / zoom, 4 / zoom]);
+      ctx.beginPath();
+      ctx.moveTo(ray.from.x, ray.from.y);
+      ctx.lineTo(ray.to.x, ray.to.y);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Endpoint ticks
+      ctx.fillStyle = '#f59e0b';
+      ctx.beginPath();
+      ctx.arc(ray.to.x, ray.to.y, 3.5 / zoom, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Label pill
+      const mx = (ray.from.x + ray.to.x) / 2;
+      const my = (ray.from.y + ray.to.y) / 2;
+      const txt = formatLength(ray.distanceMm, plan.units);
+      ctx.font = `600 ${Math.round(11 / zoom)}px Inter, sans-serif`;
+      const tw = ctx.measureText(txt).width;
+      const pad = 4 / zoom;
+      const bh = 16 / zoom;
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.9)';
+      ctx.fillRect(mx - tw / 2 - pad, my - bh / 2, tw + pad * 2, bh);
+      ctx.fillStyle = '#fbbf24';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(txt, mx, my);
+    }
+    ctx.restore();
+  }
+
+  // 12. Selection & Hover highlights + interactive handles
+  const drawSelectionHandles = (target: SelectionTarget, isHover: boolean) => {
+    if (!target) return;
+    ctx.save();
+    const color = isHover ? 'rgba(56, 189, 248, 0.55)' : '#38bdf8';
+    ctx.strokeStyle = color;
+    ctx.lineWidth = (isHover ? 1.5 : 2.5) / zoom;
+
+    if (target.kind === 'wall') {
+      const w = plan.walls.find((x) => x.id === target.id);
+      if (w) {
+        if (!isHover) {
+          const r = 6 / zoom;
+          for (const ep of [{ x: w.x1, y: w.y1 }, { x: w.x2, y: w.y2 }]) {
+            ctx.fillStyle = '#0f172a';
+            ctx.strokeStyle = '#38bdf8';
+            ctx.beginPath();
+            ctx.arc(ep.x, ep.y, r, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+          }
+        }
+      }
+    } else if (target.kind === 'furniture') {
+      const f = plan.furniture.find((x) => x.id === target.id);
+      if (f) {
+        ctx.translate(f.x, f.y);
+        ctx.rotate((f.rotation * Math.PI) / 180);
+        const pad = 40;
+        ctx.setLineDash(isHover ? [4 / zoom, 4 / zoom] : []);
+        ctx.strokeRect(-f.width / 2 - pad, -f.depth / 2 - pad, f.width + pad * 2, f.depth + pad * 2);
+        ctx.setLineDash([]);
+        if (!isHover) {
+          const hs = 5 / zoom;
+          ctx.fillStyle = '#38bdf8';
+          for (const [cx, cy] of [
+            [-f.width / 2 - pad, -f.depth / 2 - pad],
+            [f.width / 2 + pad, -f.depth / 2 - pad],
+            [f.width / 2 + pad, f.depth / 2 + pad],
+            [-f.width / 2 - pad, f.depth / 2 + pad],
+          ]) {
+            ctx.fillRect(cx - hs / 2, cy - hs / 2, hs, hs);
+          }
+        }
+      }
+    } else if (target.kind === 'opening') {
+      const op = plan.openings.find((x) => x.id === target.id);
+      const w = op ? plan.walls.find((x) => x.id === op.wallId) : undefined;
+      if (op && w) {
+        const g = getOpeningWorldGeometry(op, w);
+        ctx.translate(g.cx, g.cy);
+        ctx.rotate(g.angleRad);
+        ctx.strokeRect(-op.width / 2 - 40, -w.thickness / 2 - 40, op.width + 80, w.thickness + 80);
+      }
+    } else if (target.kind === 'label') {
+      const l = plan.labels.find((x) => x.id === target.id);
+      if (l) {
+        ctx.strokeRect(l.x - 450, l.y - 160, 900, 320);
+      }
+    }
+    ctx.restore();
+  };
+
+  if (hovered && (!selection || hovered.id !== selection.id)) {
+    drawSelectionHandles(hovered, true);
+  }
+  drawSelectionHandles(selection, false);
+
+  // 13. Marquee selection box
+  if (marqueeBox) {
+    const mx = Math.min(marqueeBox.start.x, marqueeBox.end.x);
+    const my = Math.min(marqueeBox.start.y, marqueeBox.end.y);
+    const mw = Math.abs(marqueeBox.end.x - marqueeBox.start.x);
+    const mh = Math.abs(marqueeBox.end.y - marqueeBox.start.y);
+    ctx.save();
+    ctx.fillStyle = 'rgba(56, 189, 248, 0.14)';
+    ctx.strokeStyle = '#38bdf8';
+    ctx.lineWidth = 1.5 / zoom;
+    ctx.fillRect(mx, my, mw, mh);
+    ctx.strokeRect(mx, my, mw, mh);
+    ctx.restore();
   }
 
   ctx.restore();

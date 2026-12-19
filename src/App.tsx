@@ -2,6 +2,8 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Armchair,
   Box,
+  ChevronDown,
+  ChevronRight,
   Compass,
   DoorOpen,
   Download,
@@ -36,6 +38,8 @@ import {
   detectRooms,
   formatArea,
   formatLength,
+  getRoomContents,
+  wallAngleDeg,
   wallLength,
 } from './utils/geometry';
 import { Canvas2D } from './components/Canvas2D';
@@ -98,6 +102,7 @@ export function App() {
 
   const [importOpen, setImportOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
+  const [expandedRoomIdx, setExpandedRoomIdx] = useState<number | null>(0);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -700,8 +705,57 @@ export function App() {
             {selectedWall && (
               <>
                 <div className="field-row">
-                  <label>Длина</label>
-                  <span className="mono">{formatLength(wallLength(selectedWall), plan.units)}</span>
+                  <label>Длина (мм)</label>
+                  <input
+                    className="field-input"
+                    type="number"
+                    step={50}
+                    min={100}
+                    value={Math.round(wallLength(selectedWall))}
+                    onChange={(e) => {
+                      const newLen = Math.max(100, Number(e.target.value) || 1000);
+                      const rad = (wallAngleDeg(selectedWall) * Math.PI) / 180;
+                      updatePlan((p) => ({
+                        ...p,
+                        walls: p.walls.map((w) =>
+                          w.id === selectedWall.id
+                            ? {
+                                ...w,
+                                x2: Math.round(w.x1 + Math.cos(rad) * newLen),
+                                y2: Math.round(w.y1 + Math.sin(rad) * newLen),
+                              }
+                            : w
+                        ),
+                      }));
+                    }}
+                  />
+                </div>
+                <div className="field-row">
+                  <label>Угол (°)</label>
+                  <input
+                    className="field-input"
+                    type="number"
+                    step={1}
+                    value={Number(wallAngleDeg(selectedWall).toFixed(1))}
+                    onChange={(e) => {
+                      const deg = Number(e.target.value);
+                      if (!Number.isFinite(deg)) return;
+                      const rad = (deg * Math.PI) / 180;
+                      const len = wallLength(selectedWall);
+                      updatePlan((p) => ({
+                        ...p,
+                        walls: p.walls.map((w) =>
+                          w.id === selectedWall.id
+                            ? {
+                                ...w,
+                                x2: Math.round(w.x1 + Math.cos(rad) * len),
+                                y2: Math.round(w.y1 + Math.sin(rad) * len),
+                              }
+                            : w
+                        ),
+                      }));
+                    }}
+                  />
                 </div>
                 <div className="field-row">
                   <label>Толщина (мм)</label>
@@ -976,12 +1030,52 @@ export function App() {
                 Замкните контур из стен для расчёта площади.
               </div>
             ) : (
-              rooms.map((r, idx) => (
-                <div key={r.id} className="room-row">
-                  <span>Помещение {idx + 1}</span>
-                  <span className="room-area">{formatArea(r.areaSqM, plan.units)}</span>
-                </div>
-              ))
+              rooms.map((r, idx) => {
+                const { name, items } = getRoomContents(r, plan.furniture, plan.labels);
+                const isOpen = expandedRoomIdx === idx;
+                return (
+                  <div key={r.id} className="room-card">
+                    <button
+                      type="button"
+                      className="room-row room-row-btn"
+                      onClick={() => setExpandedRoomIdx(isOpen ? null : idx)}
+                    >
+                      <span className="room-title-wrap">
+                        {isOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+                        <span>{name || `Помещение ${idx + 1}`}</span>
+                        <span className="room-count">({items.length})</span>
+                      </span>
+                      <span className="room-area">{formatArea(r.areaSqM, plan.units)}</span>
+                    </button>
+                    {isOpen && (
+                      <div className="room-items">
+                        {items.length === 0 ? (
+                          <div className="room-empty">Нет объектов внутри</div>
+                        ) : (
+                          items.map((item) => (
+                            <button
+                              key={item.id}
+                              type="button"
+                              className={`room-item-btn ${
+                                selection?.kind === 'furniture' && selection.id === item.id ? 'active' : ''
+                              }`}
+                              onClick={() => {
+                                setTool('select');
+                                setSelection({ kind: 'furniture', id: item.id });
+                              }}
+                            >
+                              <span>{item.label}</span>
+                              <span className="mono" style={{ color: 'var(--text-muted)', fontSize: 11 }}>
+                                {item.width / 10}×{item.depth / 10} см
+                              </span>
+                            </button>
+                          ))
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })
             )}
           </div>
         </aside>

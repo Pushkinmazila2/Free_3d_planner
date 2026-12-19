@@ -1,4 +1,4 @@
-import { DetectedRoom, Opening, Point, UnitSystem, Wall } from '../types/cad';
+import { DetectedRoom, FurnitureItem, Opening, Point, TextLabel, UnitSystem, Wall } from '../types/cad';
 
 export function uid(prefix = 'id'): string {
   return `${prefix}_${Math.random().toString(36).slice(2, 9)}`;
@@ -59,7 +59,13 @@ export function projectPointOnSegment(
   return { point: proj, t, distance: dist(p, proj) };
 }
 
-/** Snap a point to existing wall endpoints, grid, or orthogonal axis from anchor */
+export interface SnapResult {
+  point: Point;
+  snappedTo: 'endpoint' | 'wall' | 'ortho' | 'grid' | 'none';
+  guides: Array<{ from: Point; to: Point }>;
+}
+
+/** Snap a point to existing wall endpoints, wall segments, X/Y alignment, ortho, or grid */
 export function snapPoint(
   raw: Point,
   walls: Wall[],
@@ -71,7 +77,9 @@ export function snapPoint(
     orthoAnchor?: Point | null;
     orthoEnabled?: boolean;
   }
-): { point: Point; snappedTo: 'endpoint' | 'ortho' | 'grid' | 'none' } {
+): SnapResult {
+  const guides: Array<{ from: Point; to: Point }> = [];
+
   // 1. Endpoint snap has highest priority
   if (options.snapEndpoints) {
     let best: Point | null = null;
@@ -89,14 +97,58 @@ export function snapPoint(
       }
     }
     if (best) {
-      return { point: best, snappedTo: 'endpoint' };
+      return { point: best, snappedTo: 'endpoint', guides };
+    }
+
+    // 1b. Snap onto existing wall centerline (T-junction / room-to-wall snap)
+    let bestWallPt: Point | null = null;
+    let bestWallD = options.endpointRadiusMm * 0.75;
+    for (const w of walls) {
+      const proj = projectPointOnSegment(raw, { x: w.x1, y: w.y1 }, { x: w.x2, y: w.y2 });
+      if (proj.distance < bestWallD) {
+        bestWallD = proj.distance;
+        bestWallPt = { x: Math.round(proj.point.x), y: Math.round(proj.point.y) };
+      }
+    }
+    if (bestWallPt) {
+      return { point: bestWallPt, snappedTo: 'wall', guides };
     }
   }
 
   let candidate = { ...raw };
-  let snappedTo: 'endpoint' | 'ortho' | 'grid' | 'none' = 'none';
+  let snappedTo: SnapResult['snappedTo'] = 'none';
 
-  // 2. Orthogonal / 45-deg snap relative to anchor
+  // 2. X / Y alignment guides to existing wall endpoints
+  if (options.snapEndpoints) {
+    const alignTol = options.endpointRadiusMm * 0.7;
+    let alignedX: { val: number; ref: Point } | null = null;
+    let alignedY: { val: number; ref: Point } | null = null;
+    for (const w of walls) {
+      for (const ep of [
+        { x: w.x1, y: w.y1 },
+        { x: w.x2, y: w.y2 },
+      ]) {
+        if (!alignedX && Math.abs(candidate.x - ep.x) < alignTol) {
+          alignedX = { val: ep.x, ref: ep };
+        }
+        if (!alignedY && Math.abs(candidate.y - ep.y) < alignTol) {
+          alignedY = { val: ep.y, ref: ep };
+        }
+      }
+    }
+    if (alignedX) {
+      candidate.x = alignedX.val;
+      guides.push({ from: alignedX.ref, to: { x: candidate.x, y: candidate.y } });
+      snappedTo = 'ortho';
+    }
+    if (alignedY) {
+      candidate.y = alignedY.val;
+      guides.push({ from: alignedY.ref, to: { x: candidate.x, y: candidate.y } });
+      snappedTo = 'ortho';
+    }
+  }
+
+  // 3. Orthogonal / 45-deg snap relative to anchor
   if (options.orthoEnabled && options.orthoAnchor) {
     const dx = candidate.x - options.orthoAnchor.x;
     const dy = candidate.y - options.orthoAnchor.y;
@@ -117,8 +169,8 @@ export function snapPoint(
     }
   }
 
-  // 3. Grid snap
-  if (options.snapGrid) {
+  // 4. Grid snap (only along axes not already alignment-snapped)
+  if (options.snapGrid && guides.length === 0) {
     const g = options.gridSizeMm;
     candidate = {
       x: Math.round(candidate.x / g) * g,
@@ -127,7 +179,7 @@ export function snapPoint(
     if (snappedTo === 'none') snappedTo = 'grid';
   }
 
-  return { point: candidate, snappedTo };
+  return { point: candidate, snappedTo, guides };
 }
 
 /** Compute world center and endpoints of an opening on its host wall */
@@ -300,4 +352,153 @@ export function detectRooms(walls: Wall[]): DetectedRoom[] {
   }
 
   return rooms;
+}
+
+/**
+ * Compute angle of a draft wall [start -> end] relative to an adjacent existing wall
+ * (if start touches a wall), or relative to the horizontal axis.
+ */
+export function computeRelativeWallAngle(
+  start: Point,
+  end: Point,
+  walls: Wall[]
+): { angleDeg: number; newAngleRad: number; refAngleRad: number; isRelative: boolean } {
+  const newAngleRad = Math.atan2(end.y - start.y, end.x - start.x);
+  const TOL = 80; // mm
+  for (const w of walls) {
+    const d1 = dist(start, { x: w.x1, y: w.y1 });
+    const d2 = dist(start, { x: w.x2, y: w.y2 });
+    let refAngleRad: number | null = null;
+    if (d1 <= TOL) {
+      refAngleRad = Math.atan2(w.y2 - w.y1, w.x2 - w.x1);
+    } else if (d2 <= TOL) {
+      refAngleRad = Math.atan2(w.y1 - w.y2, w.x1 - w.x2);
+    } else {
+      const proj = projectPointOnSegment(start, { x: w.x1, y: w.y1 }, { x: w.x2, y: w.y2 });
+      if (proj.distance <= TOL) {
+        refAngleRad = Math.atan2(w.y2 - w.y1, w.x2 - w.x1);
+      }
+    }
+    if (refAngleRad !== null) {
+      let diff = ((newAngleRad - refAngleRad) * 180) / Math.PI;
+      while (diff > 180) diff -= 360;
+      while (diff < -180) diff += 360;
+      return {
+        angleDeg: Math.abs(diff),
+        newAngleRad,
+        refAngleRad,
+        isRelative: true,
+      };
+    }
+  }
+  let deg = (newAngleRad * 180) / Math.PI;
+  if (deg < 0) deg += 360;
+  return { angleDeg: deg, newAngleRad, refAngleRad: 0, isRelative: false };
+}
+
+export interface ClearanceRay {
+  from: Point;
+  to: Point;
+  distanceMm: number;
+}
+
+export function getFurnitureAabb(f: FurnitureItem): { minX: number; minY: number; maxX: number; maxY: number } {
+  const rad = (f.rotation * Math.PI) / 180;
+  const cos = Math.abs(Math.cos(rad));
+  const sin = Math.abs(Math.sin(rad));
+  const hw = (f.width * cos + f.depth * sin) / 2;
+  const hh = (f.width * sin + f.depth * cos) / 2;
+  return { minX: f.x - hw, minY: f.y - hh, maxX: f.x + hw, maxY: f.y + hh };
+}
+
+/** Ray-segment intersection: ray starts at origin in unit direction (dx, dy) */
+function raySegmentHit(
+  origin: Point,
+  dx: number,
+  dy: number,
+  a: Point,
+  b: Point
+): number | null {
+  const sx = b.x - a.x;
+  const sy = b.y - a.y;
+  const denom = dx * sy - dy * sx;
+  if (Math.abs(denom) < 1e-6) return null;
+  const qpx = a.x - origin.x;
+  const qpy = a.y - origin.y;
+  const t = (qpx * sy - qpy * sx) / denom;
+  const u = (qpx * dy - qpy * dx) / denom;
+  if (t >= 0 && u >= -1e-4 && u <= 1 + 1e-4) {
+    return t;
+  }
+  return null;
+}
+
+/**
+ * Compute straight-line distances from an object's bounding box in 4 orthogonal directions
+ * (-X, +X, -Y, +Y) to the nearest wall face or other furniture item.
+ */
+export function computeNearestClearances(
+  box: { minX: number; minY: number; maxX: number; maxY: number },
+  walls: Wall[],
+  furniture: FurnitureItem[],
+  ignoreFurnitureId?: string
+): ClearanceRay[] {
+  const cx = (box.minX + box.maxX) / 2;
+  const cy = (box.minY + box.maxY) / 2;
+
+  const segments: Array<[Point, Point]> = [];
+  for (const w of walls) {
+    const len = wallLength(w);
+    if (len < 1) continue;
+    const nx = (-(w.y2 - w.y1) / len) * (w.thickness / 2);
+    const ny = ((w.x2 - w.x1) / len) * (w.thickness / 2);
+    segments.push([{ x: w.x1 + nx, y: w.y1 + ny }, { x: w.x2 + nx, y: w.y2 + ny }]);
+    segments.push([{ x: w.x1 - nx, y: w.y1 - ny }, { x: w.x2 - nx, y: w.y2 - ny }]);
+    segments.push([{ x: w.x1 + nx, y: w.y1 + ny }, { x: w.x1 - nx, y: w.y1 - ny }]);
+    segments.push([{ x: w.x2 + nx, y: w.y2 + ny }, { x: w.x2 - nx, y: w.y2 - ny }]);
+  }
+  for (const f of furniture) {
+    if (f.id === ignoreFurnitureId) continue;
+    const b = getFurnitureAabb(f);
+    segments.push([{ x: b.minX, y: b.minY }, { x: b.maxX, y: b.minY }]);
+    segments.push([{ x: b.maxX, y: b.minY }, { x: b.maxX, y: b.maxY }]);
+    segments.push([{ x: b.maxX, y: b.maxY }, { x: b.minX, y: b.maxY }]);
+    segments.push([{ x: b.minX, y: b.maxY }, { x: b.minX, y: b.minY }]);
+  }
+
+  const dirs: Array<{ origin: Point; dx: number; dy: number }> = [
+    { origin: { x: box.minX, y: cy }, dx: -1, dy: 0 },
+    { origin: { x: box.maxX, y: cy }, dx: 1, dy: 0 },
+    { origin: { x: cx, y: box.minY }, dx: 0, dy: -1 },
+    { origin: { x: cx, y: box.maxY }, dx: 0, dy: 1 },
+  ];
+
+  const rays: ClearanceRay[] = [];
+  for (const d of dirs) {
+    let bestT = Infinity;
+    for (const [a, b] of segments) {
+      const t = raySegmentHit(d.origin, d.dx, d.dy, a, b);
+      if (t !== null && t < bestT) {
+        bestT = t;
+      }
+    }
+    if (Number.isFinite(bestT) && bestT > 1 && bestT < 15000) {
+      rays.push({
+        from: d.origin,
+        to: { x: d.origin.x + d.dx * bestT, y: d.origin.y + d.dy * bestT },
+        distanceMm: Math.round(bestT),
+      });
+    }
+  }
+  return rays;
+}
+
+export function getRoomContents(
+  room: DetectedRoom,
+  furniture: FurnitureItem[],
+  labels: TextLabel[]
+): { name?: string; items: FurnitureItem[] } {
+  const lbl = labels.find((l) => pointInPolygon({ x: l.x, y: l.y }, room.points));
+  const items = furniture.filter((f) => pointInPolygon({ x: f.x, y: f.y }, room.points));
+  return { name: lbl?.text, items };
 }

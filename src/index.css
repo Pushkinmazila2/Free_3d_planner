@@ -508,6 +508,65 @@ select {
   border-radius: 6px;
   font-size: 12px;
 }
+.room-card {
+  background: var(--bg-panel-elevated);
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  overflow: hidden;
+}
+.room-row-btn {
+  width: 100%;
+  border: none;
+  cursor: pointer;
+  text-align: left;
+  background: transparent;
+}
+.room-row-btn:hover {
+  background: var(--bg-hover);
+}
+.room-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-weight: 500;
+}
+.room-count {
+  color: var(--text-muted);
+  font-size: 11px;
+}
+.room-items {
+  border-top: 1px solid var(--border-subtle);
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  background: rgba(9, 13, 22, 0.45);
+}
+.room-empty {
+  padding: 4px 6px;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+.room-item-btn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding: 5px 7px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  font-size: 11px;
+  cursor: pointer;
+  text-align: left;
+}
+.room-item-btn:hover {
+  background: var(--bg-hover);
+}
+.room-item-btn.active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
 .room-area {
   font-weight: 600;
   color: var(--accent);
