@@ -8,6 +8,7 @@ import {
   formatLength,
   getFurnitureAabb,
   getRoomContents,
+  getSplitWallSegments,
   recomputeOpeningsForUpdatedWalls,
   snapPoint,
 } from './geometry';
@@ -156,5 +157,16 @@ describe('geometry utilities', () => {
     expect(rooms).toHaveLength(2);
     expect(rooms[0].areaSqM).toBeCloseTo(9, 1);
     expect(rooms[1].areaSqM).toBeCloseTo(9, 1);
+  });
+
+  it('splits intersecting wall into two measured segments', () => {
+    const walls: Wall[] = [
+      { id: 'w1', x1: 0, y1: 0, x2: 9000, y2: 0, thickness: 150, height: 2700 },
+      { id: 'w2', x1: 3800, y1: 0, x2: 3800, y2: 4000, thickness: 150, height: 2700 },
+    ];
+    const segs = getSplitWallSegments(walls).filter((s) => s.wallId === 'w1');
+    expect(segs).toHaveLength(2);
+    expect(Math.hypot(segs[0].x2 - segs[0].x1, segs[0].y2 - segs[0].y1)).toBeCloseTo(3800, 0);
+    expect(Math.hypot(segs[1].x2 - segs[1].x1, segs[1].y2 - segs[1].y1)).toBeCloseTo(5200, 0);
   });
 });

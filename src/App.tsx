@@ -38,15 +38,21 @@ import {
 } from 'lucide-react';
 import {
   DEFAULT_EXPORT_OPTIONS,
+  DimensionLine,
+  ElectricalNode,
   ExportOptions,
   FloorLevel,
   FloorPlanState,
+  FurnitureItem,
   LayerVisibility,
+  LedStrip,
   Point,
   SelectionItem,
+  TextLabel,
   ToolType,
   UnitSystem,
   ViewMode,
+  Wall,
 } from './types/cad';
 import { SAMPLE_APARTMENT } from './data/sampleApartment';
 import { FURNITURE_CATALOG, FURNITURE_CATEGORIES, FurnitureCatalogEntry } from './data/furnitureCatalog';
@@ -266,17 +272,117 @@ export function App() {
     [updatePlan]
   );
 
-  // Global keyboard shortcuts
+  const clipboardRef = useRef<{
+    walls: Wall[];
+    furniture: FurnitureItem[];
+    ledStrips: LedStrip[];
+    electricalNodes: ElectricalNode[];
+    dimensions: DimensionLine[];
+    labels: TextLabel[];
+    pasteCount: number;
+  } | null>(null);
+
+  const copySelection = useCallback(() => {
+    if (selection.length === 0) return;
+    const wallIds = new Set(selection.filter((i) => i.kind === 'wall').map((i) => i.id));
+    const furnIds = new Set(selection.filter((i) => i.kind === 'furniture').map((i) => i.id));
+    const ledIds = new Set(selection.filter((i) => i.kind === 'led').map((i) => i.id));
+    const elIds = new Set(selection.filter((i) => i.kind === 'electrical').map((i) => i.id));
+    const dimIds = new Set(selection.filter((i) => i.kind === 'dimension').map((i) => i.id));
+    const labelIds = new Set(selection.filter((i) => i.kind === 'label').map((i) => i.id));
+
+    clipboardRef.current = {
+      walls: plan.walls.filter((w) => wallIds.has(w.id)).map((w) => ({ ...w })),
+      furniture: plan.furniture.filter((f) => furnIds.has(f.id)).map((f) => ({ ...f })),
+      ledStrips: (plan.ledStrips || []).filter((s) => ledIds.has(s.id)).map((s) => ({ ...s, points: s.points.map((p) => ({ ...p })) })),
+      electricalNodes: (plan.electricalNodes || []).filter((n) => elIds.has(n.id)).map((n) => ({ ...n })),
+      dimensions: plan.dimensions.filter((d) => dimIds.has(d.id)).map((d) => ({ ...d })),
+      labels: plan.labels.filter((l) => labelIds.has(l.id)).map((l) => ({ ...l })),
+      pasteCount: 0,
+    };
+    notify(`Скопировано объектов: ${selection.length}`);
+  }, [selection, plan, notify]);
+
+  const pasteClipboard = useCallback(() => {
+    const cb = clipboardRef.current;
+    if (!cb) return;
+    cb.pasteCount += 1;
+    const off = cb.pasteCount * 300;
+    const newSelection: SelectionItem[] = [];
+
+    const newWalls: Wall[] = cb.walls.map((w) => {
+      const id = uid('w');
+      newSelection.push({ kind: 'wall', id });
+      return { ...w, id, x1: w.x1 + off, y1: w.y1 + off, x2: w.x2 + off, y2: w.y2 + off };
+    });
+    const newFurniture: FurnitureItem[] = cb.furniture.map((f) => {
+      const id = uid('furn');
+      newSelection.push({ kind: 'furniture', id });
+      return { ...f, id, x: f.x + off, y: f.y + off };
+    });
+    const newLeds: LedStrip[] = cb.ledStrips.map((s) => {
+      const id = uid('led');
+      newSelection.push({ kind: 'led', id });
+      return { ...s, id, points: s.points.map((p) => ({ x: p.x + off, y: p.y + off })) };
+    });
+    const newEl: ElectricalNode[] = cb.electricalNodes.map((n) => {
+      const id = uid('el');
+      newSelection.push({ kind: 'electrical', id });
+      return { ...n, id, label: `${n.label} (копия)`, x: n.x + off, y: n.y + off };
+    });
+    const newDims: DimensionLine[] = cb.dimensions.map((d) => {
+      const id = uid('dim');
+      newSelection.push({ kind: 'dimension', id });
+      return { ...d, id, x1: d.x1 + off, y1: d.y1 + off, x2: d.x2 + off, y2: d.y2 + off };
+    });
+    const newLabels: TextLabel[] = cb.labels.map((l) => {
+      const id = uid('lbl');
+      newSelection.push({ kind: 'label', id });
+      return { ...l, id, x: l.x + off, y: l.y + off };
+    });
+
+    if (newSelection.length === 0) return;
+
+    updatePlan((prev) => {
+      const nextNodes = [...(prev.electricalNodes || []), ...newEl];
+      return {
+        ...prev,
+        walls: [...prev.walls, ...newWalls],
+        furniture: [...prev.furniture, ...newFurniture],
+        ledStrips: [...(prev.ledStrips || []), ...newLeds],
+        electricalNodes: nextNodes,
+        electricalRoutes:
+          newEl.length > 0 ? autoRouteElectrical(nextNodes, [...prev.furniture, ...newFurniture]) : prev.electricalRoutes,
+        dimensions: [...prev.dimensions, ...newDims],
+        labels: [...prev.labels, ...newLabels],
+      };
+    });
+    setSelection(newSelection);
+    notify(`Вставлено объектов: ${newSelection.length}`);
+  }, [updatePlan, notify]);
+
+  // Global keyboard shortcuts (Ctrl+C, Ctrl+V, Ctrl+Z, Ctrl+Y, Delete — works in any keyboard layout)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+      const isMod = e.ctrlKey || e.metaKey;
+      if (isMod && (e.code === 'KeyZ' || e.key.toLowerCase() === 'z')) {
         e.preventDefault();
         if (e.shiftKey) redo();
         else undo();
-      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') {
+      } else if (isMod && (e.code === 'KeyY' || e.key.toLowerCase() === 'y')) {
         e.preventDefault();
         redo();
+      } else if (isMod && (e.code === 'KeyC' || e.key.toLowerCase() === 'c')) {
+        if (selection.length > 0) {
+          e.preventDefault();
+          copySelection();
+        }
+      } else if (isMod && (e.code === 'KeyV' || e.key.toLowerCase() === 'v')) {
+        if (clipboardRef.current) {
+          e.preventDefault();
+          pasteClipboard();
+        }
       } else if (e.key === 'Delete' || e.key === 'Backspace') {
         if (selection.length > 0 && tool === 'select') {
           deleteSelectionItems(selection);
@@ -285,7 +391,7 @@ export function App() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [undo, redo, selection, tool, deleteSelectionItems]);
+  }, [undo, redo, copySelection, pasteClipboard, selection, tool, deleteSelectionItems]);
 
   // Fit view to plan
   const fitToView = useCallback(() => {
@@ -3401,6 +3507,7 @@ export function App() {
       {objectEditorOpen && (
         <ObjectEditorModal
           initialObject={editorInitialObj}
+          catalogItems={allCatalogItems}
           onClose={() => {
             setObjectEditorOpen(false);
             setEditingPlanFurnitureId(null);

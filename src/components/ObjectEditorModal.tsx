@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { Copy, Eye, Layers, Plus, Save, Sparkles, Trash2, Wrench, X } from 'lucide-react';
 import { DrillHole, ObjectPart } from '../types/cad';
-import { FURNITURE_CATEGORIES } from '../data/furnitureCatalog';
+import { FURNITURE_CATALOG, FURNITURE_CATEGORIES, FurnitureCatalogEntry } from '../data/furnitureCatalog';
 import {
   CABINET_AI_PROMPT,
   parseCustomObjectJson,
@@ -11,8 +11,25 @@ import {
 } from '../utils/customObjectParser';
 import { uid } from '../utils/geometry';
 
+interface AssemblyModule {
+  id: string;
+  label: string;
+  width: number;
+  depth: number;
+  height: number;
+  x: number;
+  y: number;
+  z: number;
+  rotation: number;
+  parts: ObjectPart[];
+  holes: DrillHole[];
+  price?: number;
+  powerWatts?: number;
+}
+
 interface ObjectEditorModalProps {
   initialObject?: ParsedCustomObject | null;
+  catalogItems?: FurnitureCatalogEntry[];
   onClose: () => void;
   onSave: (obj: ParsedCustomObject) => void;
 }
@@ -58,11 +75,13 @@ function createKitchenBasePreset(): { parts: ObjectPart[]; holes: DrillHole[] } 
 
 export const ObjectEditorModal: React.FC<ObjectEditorModalProps> = ({
   initialObject,
+  catalogItems = FURNITURE_CATALOG,
   onClose,
   onSave,
 }) => {
   const defaultPreset = useMemo(() => createKitchenBasePreset(), []);
 
+  const [editorMode, setEditorMode] = useState<'single' | 'assembly'>('single');
   const [name, setName] = useState(initialObject?.label || 'Кухонный модуль 600');
   const [category, setCategory] = useState(initialObject?.category || 'Кухня');
   const [price, setPrice] = useState<string>(initialObject?.price !== undefined ? String(initialObject.price) : '');
@@ -99,6 +118,31 @@ export const ObjectEditorModal: React.FC<ObjectEditorModalProps> = ({
   const [aiJson, setAiJson] = useState('');
   const [aiError, setAiError] = useState<string | null>(null);
   const [copiedMsg, setCopiedMsg] = useState(false);
+
+  // Assembly mode state
+  const [assemblyModules, setAssemblyModules] = useState<AssemblyModule[]>(() => [
+    {
+      id: uid('asm'),
+      label: initialObject?.label || 'Шкаф 600',
+      width: initialObject?.width || 600,
+      depth: initialObject?.depth || 560,
+      height: initialObject?.height || 850,
+      x: 0,
+      y: 0,
+      z: 0,
+      rotation: 0,
+      parts:
+        initialObject?.parts && initialObject.parts.length > 0
+          ? initialObject.parts
+          : defaultPreset.parts,
+      holes: initialObject?.holes || defaultPreset.holes,
+      price: initialObject?.price,
+      powerWatts: initialObject?.powerWatts,
+    },
+  ]);
+  const [selectedAsmIdx, setSelectedAsmIdx] = useState<number>(0);
+  const [snapTargetIdx, setSnapTargetIdx] = useState<number>(0);
+  const [catalogPickIdx, setCatalogPickIdx] = useState<number>(0);
 
   const viewportRef = useRef<HTMLDivElement>(null);
   const groupRef = useRef<THREE.Group | null>(null);
@@ -169,8 +213,7 @@ export const ObjectEditorModal: React.FC<ObjectEditorModalProps> = ({
       grp.remove(grp.children[0]);
     }
 
-    parts.forEach((p, idx) => {
-      const isSel = tab === 'parts' && idx === selectedPartIdx;
+    const renderPartMesh = (p: ObjectPart, isSel: boolean, parent: THREE.Group) => {
       const w = p.width / 1000;
       const d = p.depth / 1000;
       const h = p.height / 1000;
@@ -187,9 +230,8 @@ export const ObjectEditorModal: React.FC<ObjectEditorModalProps> = ({
       const mesh = new THREE.Mesh(geo, mat);
       mesh.position.set(p.offsetX / 1000, (p.offsetZ + p.height / 2) / 1000, p.offsetY / 1000);
       if (p.rotation) mesh.rotation.y = -(p.rotation * Math.PI) / 180;
-      grp.add(mesh);
+      parent.add(mesh);
 
-      // Subtle wireframe edges for part clarity
       const edges = new THREE.EdgesGeometry(geo);
       const line = new THREE.LineSegments(
         edges,
@@ -197,11 +239,10 @@ export const ObjectEditorModal: React.FC<ObjectEditorModalProps> = ({
       );
       line.position.copy(mesh.position);
       line.rotation.copy(mesh.rotation);
-      grp.add(line);
-    });
+      parent.add(line);
+    };
 
-    holes.forEach((h, idx) => {
-      const isSel = tab === 'holes' && idx === selectedHoleIdx;
+    const renderHoleMesh = (h: DrillHole, isSel: boolean, parent: THREE.Group) => {
       const r = Math.max(0.003, h.diameterMm / 2000);
       const depth = Math.max(0.005, h.depthMm / 1000);
       const geo = new THREE.CylinderGeometry(r, r, depth, 16);
@@ -210,9 +251,24 @@ export const ObjectEditorModal: React.FC<ObjectEditorModalProps> = ({
       mesh.position.set(h.x / 1000, h.z / 1000, h.y / 1000);
       if (h.axis === 'x') mesh.rotation.z = Math.PI / 2;
       else if (h.axis === 'y') mesh.rotation.x = Math.PI / 2;
-      grp.add(mesh);
-    });
-  }, [parts, holes, selectedPartIdx, selectedHoleIdx, tab, xray]);
+      parent.add(mesh);
+    };
+
+    if (editorMode === 'assembly') {
+      assemblyModules.forEach((mod, mIdx) => {
+        const mg = new THREE.Group();
+        mg.position.set(mod.x / 1000, mod.z / 1000, mod.y / 1000);
+        mg.rotation.y = -(mod.rotation * Math.PI) / 180;
+        const isModSel = mIdx === selectedAsmIdx;
+        mod.parts.forEach((p) => renderPartMesh(p, isModSel, mg));
+        mod.holes.forEach((h) => renderHoleMesh(h, isModSel, mg));
+        grp.add(mg);
+      });
+    } else {
+      parts.forEach((p, idx) => renderPartMesh(p, tab === 'parts' && idx === selectedPartIdx, grp));
+      holes.forEach((h, idx) => renderHoleMesh(h, tab === 'holes' && idx === selectedHoleIdx, grp));
+    }
+  }, [editorMode, assemblyModules, selectedAsmIdx, parts, holes, selectedPartIdx, selectedHoleIdx, tab, xray]);
 
   const activePart = parts[selectedPartIdx];
   const activeHole = holes[selectedHoleIdx];
@@ -251,7 +307,126 @@ export const ObjectEditorModal: React.FC<ObjectEditorModalProps> = ({
     }
   };
 
+  const snapAssemblyModule = (dir: 'right' | 'left' | 'top' | 'bottom' | 'front' | 'back') => {
+    const cur = assemblyModules[selectedAsmIdx];
+    const tgt = assemblyModules[snapTargetIdx];
+    if (!cur || !tgt || selectedAsmIdx === snapTargetIdx) return;
+
+    let nx = cur.x;
+    let ny = cur.y;
+    let nz = cur.z;
+    if (dir === 'right') {
+      nx = tgt.x + tgt.width / 2 + cur.width / 2;
+      ny = tgt.y;
+      nz = tgt.z;
+    } else if (dir === 'left') {
+      nx = tgt.x - tgt.width / 2 - cur.width / 2;
+      ny = tgt.y;
+      nz = tgt.z;
+    } else if (dir === 'top') {
+      nx = tgt.x;
+      ny = tgt.y;
+      nz = tgt.z + tgt.height;
+    } else if (dir === 'bottom') {
+      nx = tgt.x;
+      ny = tgt.y;
+      nz = Math.max(0, tgt.z - cur.height);
+    } else if (dir === 'front') {
+      nx = tgt.x;
+      ny = tgt.y + tgt.depth / 2 + cur.depth / 2;
+      nz = tgt.z;
+    } else if (dir === 'back') {
+      nx = tgt.x;
+      ny = tgt.y - tgt.depth / 2 - cur.depth / 2;
+      nz = tgt.z;
+    }
+    setAssemblyModules((prev) =>
+      prev.map((m, i) => (i === selectedAsmIdx ? { ...m, x: Math.round(nx), y: Math.round(ny), z: Math.round(nz) } : m))
+    );
+  };
+
   const handleSave = () => {
+    if (editorMode === 'assembly') {
+      if (assemblyModules.length === 0) return;
+      const mergedParts: ObjectPart[] = [];
+      const mergedHoles: DrillHole[] = [];
+      let sumPrice = 0;
+      let hasPrice = false;
+      let sumWatts = 0;
+
+      for (const mod of assemblyModules) {
+        const rad = (mod.rotation * Math.PI) / 180;
+        const cos = Math.cos(rad);
+        const sin = Math.sin(rad);
+        for (const p of mod.parts) {
+          const rx = p.offsetX * cos - p.offsetY * sin;
+          const ry = p.offsetX * sin + p.offsetY * cos;
+          mergedParts.push({
+            ...p,
+            offsetX: Math.round(mod.x + rx),
+            offsetY: Math.round(mod.y + ry),
+            offsetZ: Math.round(mod.z + p.offsetZ),
+            rotation: (p.rotation ?? 0) + mod.rotation,
+          });
+        }
+        for (const h of mod.holes) {
+          const rx = h.x * cos - h.y * sin;
+          const ry = h.x * sin + h.y * cos;
+          mergedHoles.push({
+            ...h,
+            id: uid('h'),
+            x: Math.round(mod.x + rx),
+            y: Math.round(mod.y + ry),
+            z: Math.round(mod.z + h.z),
+          });
+        }
+        if (mod.price !== undefined) {
+          sumPrice += mod.price;
+          hasPrice = true;
+        }
+        if (mod.powerWatts) sumWatts += mod.powerWatts;
+      }
+
+      let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity, maxZ = 0;
+      for (const pt of mergedParts) {
+        minX = Math.min(minX, pt.offsetX - pt.width / 2);
+        maxX = Math.max(maxX, pt.offsetX + pt.width / 2);
+        minY = Math.min(minY, pt.offsetY - pt.depth / 2);
+        maxY = Math.max(maxY, pt.offsetY + pt.depth / 2);
+        maxZ = Math.max(maxZ, pt.offsetZ + pt.height);
+      }
+      const cx = (minX + maxX) / 2;
+      const cy = (minY + maxY) / 2;
+      const centeredParts = mergedParts.map((pt) => ({
+        ...pt,
+        offsetX: Math.round(pt.offsetX - cx),
+        offsetY: Math.round(pt.offsetY - cy),
+      }));
+      const centeredHoles = mergedHoles.map((h) => ({
+        ...h,
+        x: Math.round(h.x - cx),
+        y: Math.round(h.y - cy),
+      }));
+
+      const manualPrice = price.trim() === '' ? (hasPrice ? sumPrice : undefined) : Math.max(0, Number(price) || 0);
+      onSave({
+        kind: 'object',
+        symbol: 'custom_rect',
+        label: name.trim() || 'Комплект модулей',
+        category,
+        width: Math.max(50, Math.round(maxX - minX)),
+        depth: Math.max(50, Math.round(maxY - minY)),
+        height: Math.max(50, Math.round(maxZ)),
+        color: centeredParts[0]?.color || '#cbd5e1',
+        parts: centeredParts,
+        holes: centeredHoles,
+        powerWatts: sumWatts > 0 ? sumWatts : undefined,
+        price: manualPrice,
+        currency: manualPrice !== undefined ? 'RUB' : undefined,
+      });
+      return;
+    }
+
     if (parts.length === 0) return;
     let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity, maxZ = 0;
     for (const pt of parts) {
@@ -307,8 +482,24 @@ export const ObjectEditorModal: React.FC<ObjectEditorModalProps> = ({
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
             <Wrench size={16} color="#38bdf8" />
             <span style={{ fontWeight: 700, fontSize: 14 }}>
-              Конструктор объектов (Кухонные модули и присадка)
+              Конструктор объектов
             </span>
+            <div className="segmented">
+              <button
+                type="button"
+                className={editorMode === 'single' ? 'active' : ''}
+                onClick={() => setEditorMode('single')}
+              >
+                Одиночный модуль
+              </button>
+              <button
+                type="button"
+                className={editorMode === 'assembly' ? 'active' : ''}
+                onClick={() => setEditorMode('assembly')}
+              >
+                Комплект (сборка)
+              </button>
+            </div>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <button
@@ -401,7 +592,161 @@ export const ObjectEditorModal: React.FC<ObjectEditorModalProps> = ({
               />
             </div>
 
-            {/* Tabs */}
+            {/* Assembly Mode Panel */}
+            {editorMode === 'assembly' && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <div style={{ display: 'flex', gap: 4 }}>
+                  <select
+                    className="select-ctrl"
+                    style={{ flex: 1 }}
+                    value={catalogPickIdx}
+                    onChange={(e) => setCatalogPickIdx(Number(e.target.value) || 0)}
+                  >
+                    {catalogItems.map((c, idx) => (
+                      <option key={`${c.label}_${idx}`} value={idx}>
+                        {c.label} ({c.width / 10}×{c.depth / 10} см)
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    className="btn btn-accent"
+                    onClick={() => {
+                      const tpl = catalogItems[catalogPickIdx];
+                      if (!tpl) return;
+                      const last = assemblyModules[assemblyModules.length - 1];
+                      const nextX = last ? Math.round(last.x + last.width / 2 + tpl.width / 2) : 0;
+                      const nextMod: AssemblyModule = {
+                        id: uid('asm'),
+                        label: tpl.label,
+                        width: tpl.width,
+                        depth: tpl.depth,
+                        height: tpl.height,
+                        x: nextX,
+                        y: last ? last.y : 0,
+                        z: tpl.elevationMm ?? 0,
+                        rotation: 0,
+                        parts:
+                          tpl.parts && tpl.parts.length > 0
+                            ? tpl.parts
+                            : [
+                                {
+                                  shape: tpl.symbol === 'custom_round' ? 'round' : 'rect',
+                                  offsetX: 0,
+                                  offsetY: 0,
+                                  offsetZ: 0,
+                                  width: tpl.width,
+                                  depth: tpl.depth,
+                                  height: tpl.height,
+                                  color: tpl.color || '#cbd5e1',
+                                },
+                              ],
+                        holes: tpl.holes || [],
+                        price: tpl.price,
+                        powerWatts: tpl.powerWatts,
+                      };
+                      setAssemblyModules((prev) => [...prev, nextMod]);
+                      setSelectedAsmIdx(assemblyModules.length);
+                    }}
+                  >
+                    <Plus size={13} /> Добавить
+                  </button>
+                </div>
+
+                <div style={{ maxHeight: 140, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 3 }}>
+                  {assemblyModules.map((m, idx) => (
+                    <div
+                      key={m.id}
+                      className={`room-item-btn ${idx === selectedAsmIdx ? 'active' : ''}`}
+                      onClick={() => setSelectedAsmIdx(idx)}
+                      style={{ cursor: 'pointer' }}
+                    >
+                      <span>{idx + 1}. {m.label}</span>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                        <span className="mono" style={{ fontSize: 10, color: 'var(--text-muted)' }}>
+                          {m.width}×{m.depth}×{m.height}
+                        </span>
+                        {assemblyModules.length > 1 && (
+                          <button
+                            type="button"
+                            className="btn btn-danger btn-icon"
+                            style={{ height: 18, width: 18, padding: 0 }}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setAssemblyModules((prev) => prev.filter((_, i) => i !== idx));
+                              setSelectedAsmIdx(Math.max(0, idx - 1));
+                            }}
+                          >
+                            <X size={10} />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                {assemblyModules[selectedAsmIdx] && (
+                  <div style={{ borderTop: '1px solid var(--border-subtle)', paddingTop: 8, display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    {assemblyModules.length > 1 && (
+                      <>
+                        <div className="field-row">
+                          <label>Привязать к модулю</label>
+                          <select
+                            className="select-ctrl"
+                            value={snapTargetIdx}
+                            onChange={(e) => setSnapTargetIdx(Number(e.target.value) || 0)}
+                          >
+                            {assemblyModules.map((m, i) => (
+                              <option key={m.id} value={i} disabled={i === selectedAsmIdx}>
+                                {i + 1}. {m.label}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 4 }}>
+                          <button type="button" className="btn" style={{ height: 24, fontSize: 11 }} onClick={() => snapAssemblyModule('left')}>← Слева</button>
+                          <button type="button" className="btn" style={{ height: 24, fontSize: 11 }} onClick={() => snapAssemblyModule('right')}>→ Справа</button>
+                          <button type="button" className="btn" style={{ height: 24, fontSize: 11 }} onClick={() => snapAssemblyModule('top')}>↑ Над</button>
+                          <button type="button" className="btn" style={{ height: 24, fontSize: 11 }} onClick={() => snapAssemblyModule('bottom')}>↓ Под</button>
+                          <button type="button" className="btn" style={{ height: 24, fontSize: 11 }} onClick={() => snapAssemblyModule('front')}>Спереди</button>
+                          <button type="button" className="btn" style={{ height: 24, fontSize: 11 }} onClick={() => snapAssemblyModule('back')}>Сзади</button>
+                        </div>
+                      </>
+                    )}
+
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
+                      {([
+                        ['x', 'X (мм)'],
+                        ['y', 'Y (мм)'],
+                        ['z', 'Высота Z (мм)'],
+                        ['rotation', 'Поворот (°)'],
+                      ] as Array<['x' | 'y' | 'z' | 'rotation', string]>).map(([key, lbl]) => (
+                        <label key={key} style={{ display: 'flex', flexDirection: 'column', gap: 2, fontSize: 11 }}>
+                          <span style={{ color: 'var(--text-muted)' }}>{lbl}</span>
+                          <input
+                            className="field-input"
+                            style={{ width: '100%', height: 24 }}
+                            type="number"
+                            step={key === 'rotation' ? 15 : 10}
+                            value={assemblyModules[selectedAsmIdx][key]}
+                            onChange={(e) => {
+                              const v = Number(e.target.value) || 0;
+                              setAssemblyModules((prev) =>
+                                prev.map((m, i) => (i === selectedAsmIdx ? { ...m, [key]: v } : m))
+                              );
+                            }}
+                          />
+                        </label>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Single Mode Tabs */}
+            {editorMode === 'single' && (
+              <>
             <div className="segmented" style={{ width: '100%', justifyContent: 'space-between' }}>
               <button
                 style={{ flex: 1 }}
@@ -714,6 +1059,8 @@ export const ObjectEditorModal: React.FC<ObjectEditorModalProps> = ({
                   <Sparkles size={13} /> Загрузить в конструктор
                 </button>
               </div>
+            )}
+              </>
             )}
           </div>
         </div>

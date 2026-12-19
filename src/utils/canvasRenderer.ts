@@ -13,6 +13,7 @@ import {
   formatArea,
   formatLength,
   getOpeningWorldGeometry,
+  getSplitWallSegments,
   wallLength,
 } from './geometry';
 
@@ -546,9 +547,9 @@ export function renderFloorPlan2D(opts: RenderOptions) {
     return { isOrtho, tag: isOrtho ? '' : ` • ∠${displayDeg.toFixed(1)}°` };
   };
 
-  // 5b. Automatic Wall Length & Non-Orthogonal Angle Labels
+  // 5b. Automatic Wall Length & Non-Orthogonal Angle Labels (split at intersecting walls)
   if (layers.dimensions) {
-    for (const w of plan.walls) {
+    for (const w of getSplitWallSegments(plan.walls)) {
       const len = wallLength(w);
       if (len < 100) continue;
       const angleRad = Math.atan2(w.y2 - w.y1, w.x2 - w.x1);

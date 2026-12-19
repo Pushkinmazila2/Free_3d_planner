@@ -262,6 +262,63 @@ function segmentIntersectionT(
   return null;
 }
 
+export interface SplitWallSegment {
+  wallId: string;
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  thickness: number;
+}
+
+/**
+ * Split walls at all T-junctions (endpoints of other walls) and crossings
+ * so each sub-segment has its own exact length and room boundary edge.
+ */
+export function getSplitWallSegments(walls: Wall[], tol = 30): SplitWallSegment[] {
+  const segments: SplitWallSegment[] = [];
+  for (let i = 0; i < walls.length; i++) {
+    const w = walls[i];
+    const a = { x: w.x1, y: w.y1 };
+    const b = { x: w.x2, y: w.y2 };
+    const ts: number[] = [0, 1];
+
+    for (let j = 0; j < walls.length; j++) {
+      if (i === j) continue;
+      const other = walls[j];
+      const c = { x: other.x1, y: other.y1 };
+      const d = { x: other.x2, y: other.y2 };
+
+      for (const ep of [c, d]) {
+        const proj = projectPointOnSegment(ep, a, b);
+        if (proj.distance <= tol && proj.t > 0.005 && proj.t < 0.995) {
+          ts.push(proj.t);
+        }
+      }
+
+      const hit = segmentIntersectionT(a, b, c, d);
+      if (hit) ts.push(hit.t);
+    }
+
+    ts.sort((x, y) => x - y);
+    for (let k = 0; k < ts.length - 1; k++) {
+      if (ts[k + 1] - ts[k] < 1e-4) continue;
+      const p1 = { x: a.x + (b.x - a.x) * ts[k], y: a.y + (b.y - a.y) * ts[k] };
+      const p2 = { x: a.x + (b.x - a.x) * ts[k + 1], y: a.y + (b.y - a.y) * ts[k + 1] };
+      if (dist(p1, p2) < 50) continue;
+      segments.push({
+        wallId: w.id,
+        x1: Math.round(p1.x),
+        y1: Math.round(p1.y),
+        x2: Math.round(p2.x),
+        y2: Math.round(p2.y),
+        thickness: w.thickness,
+      });
+    }
+  }
+  return segments;
+}
+
 /**
  * Minimal cycle basis / planar face finder for closed rooms formed by walls.
  * Splits walls at T-junctions and intersections so adjacent rooms never merge.
@@ -296,43 +353,11 @@ export function detectRooms(walls: Wall[]): DetectedRoom[] {
     list.push({ u, v, angle, used: false });
   };
 
-  // Planarize walls: split each wall at T-junctions (endpoints of other walls) and crossings
-  for (let i = 0; i < walls.length; i++) {
-    const w = walls[i];
-    const a = { x: w.x1, y: w.y1 };
-    const b = { x: w.x2, y: w.y2 };
-    const ts: number[] = [0, 1];
-
-    for (let j = 0; j < walls.length; j++) {
-      if (i === j) continue;
-      const other = walls[j];
-      const c = { x: other.x1, y: other.y1 };
-      const d = { x: other.x2, y: other.y2 };
-
-      // T-junction: endpoint c or d lies on segment a-b
-      for (const ep of [c, d]) {
-        const proj = projectPointOnSegment(ep, a, b);
-        if (proj.distance <= TOL && proj.t > 0.005 && proj.t < 0.995) {
-          ts.push(proj.t);
-        }
-      }
-
-      // Crossing: segment a-b intersects c-d
-      const hit = segmentIntersectionT(a, b, c, d);
-      if (hit) ts.push(hit.t);
-    }
-
-    ts.sort((x, y) => x - y);
-    for (let k = 0; k < ts.length - 1; k++) {
-      if (ts[k + 1] - ts[k] < 1e-4) continue;
-      const p1 = { x: a.x + (b.x - a.x) * ts[k], y: a.y + (b.y - a.y) * ts[k] };
-      const p2 = { x: a.x + (b.x - a.x) * ts[k + 1], y: a.y + (b.y - a.y) * ts[k + 1] };
-      if (dist(p1, p2) < 50) continue;
-      const u = findOrAddNode(p1);
-      const v = findOrAddNode(p2);
-      addEdge(u, v);
-      addEdge(v, u);
-    }
+  for (const seg of getSplitWallSegments(walls, TOL)) {
+    const u = findOrAddNode({ x: seg.x1, y: seg.y1 });
+    const v = findOrAddNode({ x: seg.x2, y: seg.y2 });
+    addEdge(u, v);
+    addEdge(v, u);
   }
 
   // Sort outgoing half-edges by angle
@@ -620,14 +645,14 @@ export function collectAutoDimensionRays(
   const rays: ClearanceRay[] = [];
 
   if (opts.showWallLengths) {
-    for (const w of walls) {
-      const len = wallLength(w);
+    for (const seg of getSplitWallSegments(walls)) {
+      const len = wallLength(seg);
       if (len < 50) continue;
-      const nx = (-(w.y2 - w.y1) / len) * (w.thickness / 2 + 240);
-      const ny = ((w.x2 - w.x1) / len) * (w.thickness / 2 + 240);
+      const nx = (-(seg.y2 - seg.y1) / len) * (seg.thickness / 2 + 240);
+      const ny = ((seg.x2 - seg.x1) / len) * (seg.thickness / 2 + 240);
       rays.push({
-        from: { x: w.x1 + nx, y: w.y1 + ny },
-        to: { x: w.x2 + nx, y: w.y2 + ny },
+        from: { x: seg.x1 + nx, y: seg.y1 + ny },
+        to: { x: seg.x2 + nx, y: seg.y2 + ny },
         distanceMm: Math.round(len),
       });
     }
