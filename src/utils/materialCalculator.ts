@@ -244,10 +244,14 @@ export function pickStandardPsuWatts(requiredWatts: number): number {
 
 export function ledStripLengthM(strip: LedStrip): number {
   let mm = 0;
+  const defZ = strip.elevationMm ?? 2620;
   for (let i = 0; i < strip.points.length - 1; i++) {
+    const z1 = strip.pointElevationsMm?.[i] ?? defZ;
+    const z2 = strip.pointElevationsMm?.[i + 1] ?? defZ;
     mm += Math.hypot(
       strip.points[i + 1].x - strip.points[i].x,
-      strip.points[i + 1].y - strip.points[i].y
+      strip.points[i + 1].y - strip.points[i].y,
+      z2 - z1
     );
   }
   return mm / 1000;

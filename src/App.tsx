@@ -43,7 +43,7 @@ import {
   ViewMode,
 } from './types/cad';
 import { SAMPLE_APARTMENT } from './data/sampleApartment';
-import { FURNITURE_CATALOG, FurnitureCatalogEntry } from './data/furnitureCatalog';
+import { FURNITURE_CATALOG, FURNITURE_CATEGORIES, FurnitureCatalogEntry } from './data/furnitureCatalog';
 import {
   EXTERNAL_AI_OBJECT_PROMPT,
   formatPrice,
@@ -120,6 +120,7 @@ export function App() {
     useState<FurnitureCatalogEntry>(FURNITURE_CATALOG[0]);
   const [customModalOpen, setCustomModalOpen] = useState(false);
   const [customJsonInput, setCustomJsonInput] = useState('');
+  const [customCategory, setCustomCategory] = useState<string>('auto');
   const [customJsonError, setCustomJsonError] = useState<string | null>(null);
   const [roomCheckedIds, setRoomCheckedIds] = useState<string[]>([]);
   const [bulkScaleW, setBulkScaleW] = useState<string>('');
@@ -449,7 +450,10 @@ export function App() {
   const handleAddCustomObjects = () => {
     try {
       setCustomJsonError(null);
-      const parsed = parseCustomObjectJson(customJsonInput);
+      const parsed = parseCustomObjectJson(customJsonInput).map((item) => ({
+        ...item,
+        category: customCategory === 'auto' ? item.category : customCategory,
+      }));
       const ledItems = parsed.filter((x) => x.kind === 'led');
       const objItems = parsed.filter((x) => x.kind !== 'led');
 
@@ -1252,11 +1256,11 @@ export function App() {
                   <input
                     className="field-input"
                     type="number"
-                    step={50}
-                    min={200}
+                    step={10}
+                    min={10}
                     value={selectedFurniture.width}
                     onChange={(e) => {
-                      const val = Math.max(200, Number(e.target.value) || 600);
+                      const val = Math.max(10, Number(e.target.value) || 600);
                       updatePlan((p) => ({
                         ...p,
                         furniture: p.furniture.map((f) =>
@@ -1271,11 +1275,11 @@ export function App() {
                   <input
                     className="field-input"
                     type="number"
-                    step={50}
-                    min={200}
+                    step={10}
+                    min={10}
                     value={selectedFurniture.depth}
                     onChange={(e) => {
-                      const val = Math.max(200, Number(e.target.value) || 600);
+                      const val = Math.max(10, Number(e.target.value) || 600);
                       updatePlan((p) => ({
                         ...p,
                         furniture: p.furniture.map((f) =>
@@ -1290,11 +1294,11 @@ export function App() {
                   <input
                     className="field-input"
                     type="number"
-                    step={50}
-                    min={50}
+                    step={10}
+                    min={10}
                     value={selectedFurniture.height}
                     onChange={(e) => {
-                      const val = Math.max(50, Number(e.target.value) || 750);
+                      const val = Math.max(10, Number(e.target.value) || 750);
                       updatePlan((p) => ({
                         ...p,
                         furniture: p.furniture.map((f) =>
@@ -1304,6 +1308,59 @@ export function App() {
                     }}
                   />
                 </div>
+                {(selectedFurniture.symbol === 'pipe_vertical' || selectedFurniture.symbol === 'pipe_horizontal') && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                    <div className="field-row">
+                      <label>Диаметр трубы (мм)</label>
+                      <input
+                        className="field-input"
+                        type="number"
+                        min={10}
+                        step={2}
+                        value={
+                          selectedFurniture.symbol === 'pipe_vertical'
+                            ? selectedFurniture.width
+                            : selectedFurniture.depth
+                        }
+                        onChange={(e) => {
+                          const d = Math.max(10, Number(e.target.value) || 50);
+                          updatePlan((p) => ({
+                            ...p,
+                            furniture: p.furniture.map((f) => {
+                              if (f.id !== selectedFurniture.id) return f;
+                              return f.symbol === 'pipe_vertical'
+                                ? { ...f, width: d, depth: d }
+                                : { ...f, depth: d, height: d };
+                            }),
+                          }));
+                        }}
+                      />
+                    </div>
+                    <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+                      {[16, 20, 25, 32, 50, 110].map((d) => (
+                        <button
+                          key={d}
+                          type="button"
+                          className="btn"
+                          style={{ height: 22, padding: '0 6px', fontSize: 11 }}
+                          onClick={() =>
+                            updatePlan((p) => ({
+                              ...p,
+                              furniture: p.furniture.map((f) => {
+                                if (f.id !== selectedFurniture.id) return f;
+                                return f.symbol === 'pipe_vertical'
+                                  ? { ...f, width: d, depth: d }
+                                  : { ...f, depth: d, height: d };
+                              }),
+                            }))
+                          }
+                        >
+                          Ø{d}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
                 <div className="field-row">
                   <label>От пола (мм)</label>
                   <input
@@ -1614,6 +1671,90 @@ export function App() {
                       }))
                     }
                   />
+                </div>
+                <div style={{ marginTop: 4, borderTop: '1px solid var(--border-subtle)', paddingTop: 6, display: 'flex', flexDirection: 'column', gap: 4 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <span style={{ fontSize: 11, color: 'var(--text-secondary)', fontWeight: 600 }}>
+                      Точки и вертикальный изгиб (Z)
+                    </span>
+                    <button
+                      type="button"
+                      className="btn"
+                      style={{ height: 22, padding: '0 6px', fontSize: 11 }}
+                      onClick={() => {
+                        updatePlan((p) => ({
+                          ...p,
+                          ledStrips: (p.ledStrips || []).map((s) => {
+                            if (s.id !== selectedLed.id || s.points.length < 2) return s;
+                            const last = s.points.length - 1;
+                            const midPt = {
+                              x: Math.round((s.points[last - 1].x + s.points[last].x) / 2),
+                              y: Math.round((s.points[last - 1].y + s.points[last].y) / 2),
+                            };
+                            const nextPts = [...s.points];
+                            nextPts.splice(last, 0, midPt);
+                            const baseElevs = s.points.map((_, i) => s.pointElevationsMm?.[i] ?? s.elevationMm ?? 2620);
+                            baseElevs.splice(last, 0, Math.round((baseElevs[last - 1] + baseElevs[last]) / 2));
+                            return { ...s, points: nextPts, pointElevationsMm: baseElevs };
+                          }),
+                        }));
+                      }}
+                    >
+                      + Изгиб
+                    </button>
+                  </div>
+                  {selectedLed.points.map((_, pIdx) => {
+                    const zVal = selectedLed.pointElevationsMm?.[pIdx] ?? selectedLed.elevationMm ?? 2620;
+                    return (
+                      <div key={pIdx} className="field-row" style={{ fontSize: 11 }}>
+                        <label>Точка {pIdx + 1} (Z мм)</label>
+                        <div style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
+                          <input
+                            className="field-input"
+                            style={{ width: 78, height: 24, fontSize: 11 }}
+                            type="number"
+                            step={50}
+                            min={0}
+                            max={6000}
+                            value={zVal}
+                            onChange={(e) => {
+                              const newZ = Math.max(0, Number(e.target.value) || 0);
+                              updatePlan((p) => ({
+                                ...p,
+                                ledStrips: (p.ledStrips || []).map((s) => {
+                                  if (s.id !== selectedLed.id) return s;
+                                  const nextElevs = s.points.map((__, i) => s.pointElevationsMm?.[i] ?? s.elevationMm ?? 2620);
+                                  nextElevs[pIdx] = newZ;
+                                  return { ...s, pointElevationsMm: nextElevs };
+                                }),
+                              }));
+                            }}
+                          />
+                          {selectedLed.points.length > 2 && (
+                            <button
+                              type="button"
+                              className="btn btn-danger btn-icon"
+                              style={{ height: 24 }}
+                              title="Удалить точку"
+                              onClick={() => {
+                                updatePlan((p) => ({
+                                  ...p,
+                                  ledStrips: (p.ledStrips || []).map((s) => {
+                                    if (s.id !== selectedLed.id || s.points.length <= 2) return s;
+                                    const nextPts = s.points.filter((__, i) => i !== pIdx);
+                                    const nextElevs = s.pointElevationsMm?.filter((__, i) => i !== pIdx);
+                                    return { ...s, points: nextPts, pointElevationsMm: nextElevs };
+                                  }),
+                                }));
+                              }}
+                            >
+                              <X size={11} />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
               </>
             )}
@@ -2408,7 +2549,22 @@ export function App() {
             </div>
 
             <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
-              2. Вставьте полученный JSON от ИИ сюда:
+              2. Вставьте полученный JSON от ИИ и выберите категорию:
+            </div>
+            <div className="field-row">
+              <label>Категория в библиотеке</label>
+              <select
+                className="select-ctrl"
+                value={customCategory}
+                onChange={(e) => setCustomCategory(e.target.value)}
+              >
+                <option value="auto">Авто (из JSON или «Мои объекты»)</option>
+                {FURNITURE_CATEGORIES.map((cat) => (
+                  <option key={cat} value={cat}>
+                    {cat}
+                  </option>
+                ))}
+              </select>
             </div>
             <textarea
               className="field-input"

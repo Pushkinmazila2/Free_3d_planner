@@ -92,7 +92,7 @@ export const Canvas2D: React.FC<Canvas2DProps> = ({
 
   // Dragging state
   const dragRef = useRef<{
-    mode: 'pan' | 'marquee' | 'move_furniture' | 'move_label' | 'move_wall_ep1' | 'move_wall_ep2' | 'move_wall' | 'move_opening' | null;
+    mode: 'pan' | 'marquee' | 'move_furniture' | 'move_label' | 'move_wall_ep1' | 'move_wall_ep2' | 'move_wall' | 'move_opening' | 'move_led' | 'move_led_pt' | null;
     startScreen: Point;
     startWorld: Point;
     startPan: Point;
@@ -100,6 +100,8 @@ export const Canvas2D: React.FC<Canvas2DProps> = ({
     origWall?: { x1: number; y1: number; x2: number; y2: number };
     origPos?: Point;
     linkedEndpoints?: Array<{ wallId: string; end: '1' | '2' }>;
+    ledPointIndex?: number;
+    origLedPoints?: Point[];
   }>({ mode: null, startScreen: { x: 0, y: 0 }, startWorld: { x: 0, y: 0 }, startPan: { x: 0, y: 0 } });
 
   // Load underlay HTMLImageElement when dataUrl changes
@@ -471,6 +473,70 @@ export const Canvas2D: React.FC<Canvas2DProps> = ({
         }
       } else if (hit.kind === 'opening') {
         dragRef.current = { mode: 'move_opening', startScreen: { x: e.clientX, y: e.clientY }, startWorld: rawWorld, startPan: pan, targetId: hit.id };
+      } else if (hit.kind === 'led') {
+        const strip = (plan.ledStrips || []).find((s) => s.id === hit.id);
+        if (!strip) return;
+        const ptTol = Math.max(200, 15 / zoom);
+        // 1. Check existing vertex
+        const vIdx = strip.points.findIndex((p) => dist(rawWorld, p) <= ptTol);
+        if (vIdx !== -1) {
+          dragRef.current = {
+            mode: 'move_led_pt',
+            startScreen: { x: e.clientX, y: e.clientY },
+            startWorld: rawWorld,
+            startPan: pan,
+            targetId: strip.id,
+            ledPointIndex: vIdx,
+          };
+          return;
+        }
+        // 2. Check segment midpoint -> insert new bend vertex
+        let midInsertIdx = -1;
+        for (let i = 0; i < strip.points.length - 1; i++) {
+          const mid = {
+            x: (strip.points[i].x + strip.points[i + 1].x) / 2,
+            y: (strip.points[i].y + strip.points[i + 1].y) / 2,
+          };
+          if (dist(rawWorld, mid) <= ptTol) {
+            midInsertIdx = i + 1;
+            break;
+          }
+        }
+        if (midInsertIdx !== -1) {
+          onChangePlan((prev) => ({
+            ...prev,
+            ledStrips: (prev.ledStrips || []).map((s) => {
+              if (s.id !== strip.id) return s;
+              const nextPts = [...s.points];
+              nextPts.splice(midInsertIdx, 0, pt);
+              let nextElevs = s.pointElevationsMm ? [...s.pointElevationsMm] : undefined;
+              if (nextElevs) {
+                const zA = nextElevs[midInsertIdx - 1] ?? s.elevationMm ?? 2620;
+                const zB = nextElevs[midInsertIdx] ?? s.elevationMm ?? 2620;
+                nextElevs.splice(midInsertIdx, 0, Math.round((zA + zB) / 2));
+              }
+              return { ...s, points: nextPts, pointElevationsMm: nextElevs };
+            }),
+          }));
+          dragRef.current = {
+            mode: 'move_led_pt',
+            startScreen: { x: e.clientX, y: e.clientY },
+            startWorld: rawWorld,
+            startPan: pan,
+            targetId: strip.id,
+            ledPointIndex: midInsertIdx,
+          };
+          return;
+        }
+        // 3. Otherwise drag entire LED strip
+        dragRef.current = {
+          mode: 'move_led',
+          startScreen: { x: e.clientX, y: e.clientY },
+          startWorld: rawWorld,
+          startPan: pan,
+          targetId: strip.id,
+          origLedPoints: strip.points.map((p) => ({ ...p })),
+        };
       }
       return;
     }
@@ -600,6 +666,7 @@ export const Canvas2D: React.FC<Canvas2DProps> = ({
             width: selectedFurnitureTemplate.width,
             depth: selectedFurnitureTemplate.depth,
             height: selectedFurnitureTemplate.height,
+            elevationMm: selectedFurnitureTemplate.elevationMm,
             rotation: 0,
             color: selectedFurnitureTemplate.color,
             parts: selectedFurnitureTemplate.parts,
@@ -751,6 +818,39 @@ export const Canvas2D: React.FC<Canvas2DProps> = ({
             openings: recomputeOpeningsForUpdatedWalls(prev.walls, nextWalls, prev.openings),
           };
         },
+        false
+      );
+    } else if (drag.mode === 'move_led_pt' && drag.ledPointIndex !== undefined) {
+      const idx = drag.ledPointIndex;
+      onChangePlan(
+        (prev) => ({
+          ...prev,
+          ledStrips: (prev.ledStrips || []).map((s) => {
+            if (s.id !== drag.targetId) return s;
+            const nextPts = s.points.map((p, i) => (i === idx ? snapped.point : p));
+            return { ...s, points: nextPts };
+          }),
+        }),
+        false
+      );
+    } else if (drag.mode === 'move_led' && drag.origLedPoints) {
+      const dx = Math.round((snapped.point.x - drag.startWorld.x) / 10) * 10;
+      const dy = Math.round((snapped.point.y - drag.startWorld.y) / 10) * 10;
+      onChangePlan(
+        (prev) => ({
+          ...prev,
+          ledStrips: (prev.ledStrips || []).map((s) =>
+            s.id === drag.targetId
+              ? {
+                  ...s,
+                  points: drag.origLedPoints!.map((p) => ({
+                    x: Math.round(p.x + dx),
+                    y: Math.round(p.y + dy),
+                  })),
+                }
+              : s
+          ),
+        }),
         false
       );
     } else if (drag.mode === 'move_wall' && drag.origWall) {

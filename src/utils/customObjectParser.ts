@@ -9,6 +9,7 @@ Return ONLY valid JSON matching:
 {
   "type": "object",
   "name": "Short object name (2-4 words)",
+  "category": "Гостиная",
   "widthMm": 1600,
   "depthMm": 900,
   "heightMm": 750,
@@ -20,6 +21,7 @@ Return ONLY valid JSON matching:
     { "shape": "rect", "offsetX": 0, "offsetY": 0, "offsetZ": 700, "widthMm": 1600, "depthMm": 900, "heightMm": 50, "rotation": 0, "color": "#a8a29e" }
   ]
 }
+Available categories: "Спальня", "Гостиная", "Кухня", "Санузел", "Хранение и офис", "Лестницы и лифты", "Климат", "Трубы и узлы", "Растения и автополив", "Техника", "Мои объекты".
 
 2) If the item is an LED strip light:
 Return ONLY valid JSON matching:
@@ -191,12 +193,16 @@ export function parseCustomObjectJson(raw: string): ParsedCustomObject[] {
     }
 
     const shape = String(obj.shape || 'rect').toLowerCase() === 'round' ? 'custom_round' : 'custom_rect';
+    const category =
+      typeof obj.category === 'string' && obj.category.trim()
+        ? obj.category.trim().slice(0, 40)
+        : 'Мои объекты';
 
     results.push({
       kind: 'object',
       symbol: shape,
       label: name || 'Свой объект',
-      category: 'Мои объекты',
+      category,
       width,
       depth,
       height,

@@ -347,6 +347,33 @@ export const Preview3D: React.FC<Preview3DProps> = ({ plan, rooms }) => {
           const glass = new THREE.Mesh(new THREE.BoxGeometry(wM - 0.16, hM - 0.16, 0.03), glassMat);
           glass.position.set(0, hM / 2, dM / 2 - 0.04);
           fg.add(glass);
+        } else if (f.symbol === 'pipe_vertical' || f.symbol === 'irrigation_tank') {
+          const cyl = new THREE.Mesh(new THREE.CylinderGeometry(wM / 2, wM / 2, hM, 20), mat);
+          cyl.position.set(0, hM / 2, 0);
+          cyl.castShadow = true;
+          fg.add(cyl);
+        } else if (f.symbol === 'pipe_horizontal') {
+          const cyl = new THREE.Mesh(new THREE.CylinderGeometry(dM / 2, dM / 2, wM, 18), mat);
+          cyl.rotation.z = Math.PI / 2;
+          cyl.position.set(0, hM / 2, 0);
+          cyl.castShadow = true;
+          fg.add(cyl);
+        } else if (f.symbol === 'plant_pot') {
+          const potMat = new THREE.MeshStandardMaterial({ color: 0x92400e, roughness: 0.85 });
+          const pot = new THREE.Mesh(new THREE.CylinderGeometry(wM * 0.38, wM * 0.28, hM * 0.35, 16), potMat);
+          pot.position.set(0, hM * 0.175, 0);
+          pot.castShadow = true;
+          fg.add(pot);
+          const crown = new THREE.Mesh(new THREE.SphereGeometry(wM * 0.48, 16, 12), mat);
+          crown.scale.set(1, 1.3, 1);
+          crown.position.set(0, hM * 0.65, 0);
+          crown.castShadow = true;
+          fg.add(crown);
+        } else if (f.symbol === 'fan') {
+          const cyl = new THREE.Mesh(new THREE.CylinderGeometry(wM / 2, wM / 2, hM, 20), mat);
+          cyl.position.set(0, hM / 2, 0);
+          cyl.castShadow = true;
+          fg.add(cyl);
         } else {
           addBox(fg, wM, hM, dM, 0, hM / 2, 0, mat);
         }
@@ -355,10 +382,10 @@ export const Preview3D: React.FC<Preview3DProps> = ({ plan, rooms }) => {
       }
     }
 
-    // LED Strips in 3D (glowing ceiling/niche tubes)
+    // LED Strips in 3D (glowing tubes with per-vertex vertical elevation support)
     for (const strip of plan.ledStrips || []) {
       if (strip.points.length < 2) continue;
-      const elevM = (strip.elevationMm ?? 2620) / 1000;
+      const defElevM = (strip.elevationMm ?? 2620) / 1000;
       const bFactor = Math.max(0.15, Math.min(1, (strip.brightnessPercent ?? 100) / 100));
       const ledMat = new THREE.MeshBasicMaterial({
         color: strip.color || '#fde047',
@@ -368,14 +395,16 @@ export const Preview3D: React.FC<Preview3DProps> = ({ plan, rooms }) => {
       for (let i = 0; i < strip.points.length - 1; i++) {
         const a = strip.points[i];
         const b = strip.points[i + 1];
-        const dx = (b.x - a.x) / 1000;
-        const dz = (b.y - a.y) / 1000;
-        const segLen = Math.hypot(dx, dz);
+        const yA = (strip.pointElevationsMm?.[i] ?? strip.elevationMm ?? 2620) / 1000;
+        const yB = (strip.pointElevationsMm?.[i + 1] ?? strip.elevationMm ?? 2620) / 1000;
+        const pA = new THREE.Vector3(a.x / 1000, yA || defElevM, a.y / 1000);
+        const pB = new THREE.Vector3(b.x / 1000, yB || defElevM, b.y / 1000);
+        const segLen = pA.distanceTo(pB);
         if (segLen < 0.02) continue;
-        const segGeo = new THREE.BoxGeometry(segLen, 0.025, 0.025);
+        const segGeo = new THREE.BoxGeometry(0.028, 0.028, segLen);
         const mesh = new THREE.Mesh(segGeo, ledMat);
-        mesh.position.set((a.x + b.x) / 2000, elevM, (a.y + b.y) / 2000);
-        mesh.rotation.y = -Math.atan2(dz, dx);
+        mesh.position.copy(pA).add(pB).multiplyScalar(0.5);
+        mesh.lookAt(pB);
         group.add(mesh);
       }
     }

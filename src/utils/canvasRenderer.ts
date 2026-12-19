@@ -102,7 +102,15 @@ function drawFurnitureSymbol(
       }
       ctx.restore();
     }
-  } else if (f.symbol === 'table_round' || f.symbol === 'custom_round' || f.symbol === 'stairs_spiral') {
+  } else if (
+    f.symbol === 'table_round' ||
+    f.symbol === 'custom_round' ||
+    f.symbol === 'stairs_spiral' ||
+    f.symbol === 'pipe_vertical' ||
+    f.symbol === 'fan' ||
+    f.symbol === 'plant_pot' ||
+    f.symbol === 'irrigation_tank'
+  ) {
     ctx.beginPath();
     ctx.ellipse(0, 0, hw, hd, 0, 0, Math.PI * 2);
     ctx.fill();
@@ -241,6 +249,57 @@ function drawFurnitureSymbol(
     ctx.moveTo(hw - 80, -hd + 80);
     ctx.lineTo(-hw + 80, hd - 80);
     ctx.stroke();
+  } else if (f.symbol === 'radiator' || f.symbol === 'convector') {
+    const fins = Math.max(4, Math.floor(f.width / 90));
+    const step = f.width / fins;
+    ctx.beginPath();
+    for (let i = 1; i < fins; i++) {
+      ctx.moveTo(-hw + i * step, -hd + 15);
+      ctx.lineTo(-hw + i * step, hd - 15);
+    }
+    ctx.stroke();
+  } else if (f.symbol === 'ac_indoor') {
+    ctx.beginPath();
+    ctx.moveTo(-hw + 40, hd - 55);
+    ctx.lineTo(hw - 40, hd - 55);
+    ctx.stroke();
+  } else if (f.symbol === 'ac_outdoor' || f.symbol === 'fan') {
+    const r = Math.min(hw, hd) * 0.65;
+    ctx.beginPath();
+    ctx.arc(0, 0, r, 0, Math.PI * 2);
+    ctx.moveTo(-r * 0.7, -r * 0.7);
+    ctx.lineTo(r * 0.7, r * 0.7);
+    ctx.moveTo(r * 0.7, -r * 0.7);
+    ctx.lineTo(-r * 0.7, r * 0.7);
+    ctx.stroke();
+  } else if (f.symbol === 'pipe_vertical') {
+    ctx.beginPath();
+    ctx.ellipse(0, 0, hw * 0.55, hd * 0.55, 0, 0, Math.PI * 2);
+    ctx.stroke();
+  } else if (f.symbol === 'pipe_horizontal') {
+    ctx.beginPath();
+    ctx.moveTo(-hw + 20, -hd * 0.5);
+    ctx.lineTo(-hw + 20, hd * 0.5);
+    ctx.moveTo(hw - 20, -hd * 0.5);
+    ctx.lineTo(hw - 20, hd * 0.5);
+    ctx.stroke();
+  } else if (f.symbol === 'plant_pot' || f.symbol === 'plant_box') {
+    ctx.beginPath();
+    for (let i = 0; i < 6; i++) {
+      const ang = (i * Math.PI) / 3;
+      ctx.moveTo(0, 0);
+      ctx.lineTo(Math.cos(ang) * hw * 0.75, Math.sin(ang) * hd * 0.75);
+    }
+    ctx.stroke();
+  } else if (f.symbol === 'tv') {
+    ctx.strokeRect(-hw * 0.3, -hd, f.width * 0.3, f.depth * 0.5);
+  } else if (f.symbol === 'water_filter') {
+    const r = Math.min(hw * 0.22, hd * 0.35);
+    for (const sx of [-hw * 0.45, 0, hw * 0.45]) {
+      ctx.beginPath();
+      ctx.arc(sx, 0, r, 0, Math.PI * 2);
+      ctx.stroke();
+    }
   }
 
   // Label inside furniture
@@ -996,11 +1055,29 @@ export function renderFloorPlan2D(opts: RenderOptions) {
     } else if (target.kind === 'led') {
       const strip = plan.ledStrips?.find((x) => x.id === target.id);
       if (strip) {
-        for (const pt of strip.points) {
+        if (!isHover) {
+          // Midpoint bend handles (drag to insert a new vertex)
+          for (let i = 0; i < strip.points.length - 1; i++) {
+            const mx = (strip.points[i].x + strip.points[i + 1].x) / 2;
+            const my = (strip.points[i].y + strip.points[i + 1].y) / 2;
+            const ms = 4.5 / zoom;
+            ctx.fillStyle = '#0f172a';
+            ctx.strokeStyle = '#38bdf8';
+            ctx.lineWidth = 1.5 / zoom;
+            ctx.fillRect(mx - ms, my - ms, ms * 2, ms * 2);
+            ctx.strokeRect(mx - ms, my - ms, ms * 2, ms * 2);
+          }
+        }
+        // Vertex handles
+        for (let i = 0; i < strip.points.length; i++) {
+          const pt = strip.points[i];
           ctx.fillStyle = '#fde047';
+          ctx.strokeStyle = '#0f172a';
+          ctx.lineWidth = 1.5 / zoom;
           ctx.beginPath();
-          ctx.arc(pt.x, pt.y, 5 / zoom, 0, Math.PI * 2);
+          ctx.arc(pt.x, pt.y, 6 / zoom, 0, Math.PI * 2);
           ctx.fill();
+          ctx.stroke();
         }
       }
     }

@@ -67,6 +67,24 @@ export type FurnitureSymbolType =
   | 'stairs_straight'
   | 'stairs_spiral'
   | 'elevator'
+  | 'ac_indoor'
+  | 'ac_outdoor'
+  | 'radiator'
+  | 'convector'
+  | 'fan'
+  | 'pipe_vertical'
+  | 'pipe_horizontal'
+  | 'manifold'
+  | 'plant_pot'
+  | 'plant_box'
+  | 'irrigation_ctrl'
+  | 'irrigation_tank'
+  | 'tv'
+  | 'microwave'
+  | 'water_filter'
+  | 'dishwasher'
+  | 'oven'
+  | 'router'
   | 'custom_rect'
   | 'custom_round';
 
@@ -110,7 +128,8 @@ export interface LedStrip {
   brightnessPercent?: number; // 1..100
   lumensPerMeter?: number; // lm/m
   rollLengthM?: number; // standard roll/imported strip length in meters (e.g. 5)
-  elevationMm?: number; // height from floor in 3D
+  elevationMm?: number; // default height from floor in 3D
+  pointElevationsMm?: number[]; // per-vertex height Z from floor in mm (for vertical bends)
   pricePerMeter?: number;
   price?: number;
   comment?: string;
