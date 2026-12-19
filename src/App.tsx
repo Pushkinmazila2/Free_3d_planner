@@ -13,6 +13,7 @@ import {
   FilePlus,
   Grid3x3,
   Layers,
+  Lightbulb,
   Magnet,
   Maximize2,
   MousePointer,
@@ -49,9 +50,12 @@ import {
   ParsedCustomObject,
 } from './utils/customObjectParser';
 import {
+  calculateLedPowerSummary,
   calculateMaterialEstimates,
   CalculatorConfig,
   DEFAULT_CALCULATOR_CONFIG,
+  ledStripLengthM,
+  pickStandardPsuWatts,
   SurfaceKind,
 } from './utils/materialCalculator';
 import {
@@ -131,6 +135,7 @@ export function App() {
     dimensions: true,
     autoDimensions: true,
     furniture: true,
+    ledStrips: true,
     labels: true,
     underlay: true,
     rooms: true,
@@ -142,7 +147,9 @@ export function App() {
   const [exportOptions, setExportOptions] = useState<ExportOptions>(DEFAULT_EXPORT_OPTIONS);
   const [calcOpen, setCalcOpen] = useState(false);
   const [calcConfig, setCalcConfig] = useState<CalculatorConfig>(DEFAULT_CALCULATOR_CONFIG);
+  const [ledReservePercent, setLedReservePercent] = useState<number>(25);
   const [expandedRoomIdx, setExpandedRoomIdx] = useState<number | null>(0);
+  const [expandedRoomObjectId, setExpandedRoomObjectId] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -196,6 +203,10 @@ export function App() {
     () => calculateMaterialEstimates(plan, rooms, calcConfig),
     [plan, rooms, calcConfig]
   );
+  const ledSummary = useMemo(
+    () => calculateLedPowerSummary(plan.ledStrips || [], ledReservePercent),
+    [plan.ledStrips, ledReservePercent]
+  );
 
   const deleteSelectionItems = useCallback(
     (items: SelectionItem[]) => {
@@ -203,6 +214,7 @@ export function App() {
       const wallIds = new Set(items.filter((i) => i.kind === 'wall').map((i) => i.id));
       const openingIds = new Set(items.filter((i) => i.kind === 'opening').map((i) => i.id));
       const furnIds = new Set(items.filter((i) => i.kind === 'furniture').map((i) => i.id));
+      const ledIds = new Set(items.filter((i) => i.kind === 'led').map((i) => i.id));
       const dimIds = new Set(items.filter((i) => i.kind === 'dimension').map((i) => i.id));
       const labelIds = new Set(items.filter((i) => i.kind === 'label').map((i) => i.id));
       updatePlan((prev) => ({
@@ -210,6 +222,7 @@ export function App() {
         walls: prev.walls.filter((w) => !wallIds.has(w.id)),
         openings: prev.openings.filter((o) => !openingIds.has(o.id) && !wallIds.has(o.wallId)),
         furniture: prev.furniture.filter((f) => !furnIds.has(f.id)),
+        ledStrips: (prev.ledStrips || []).filter((s) => !ledIds.has(s.id)),
         dimensions: prev.dimensions.filter((d) => !dimIds.has(d.id)),
         labels: prev.labels.filter((l) => !labelIds.has(l.id)),
       }));
@@ -408,6 +421,8 @@ export function App() {
     singleSel?.kind === 'opening' ? plan.openings.find((o) => o.id === singleSel.id) : undefined;
   const selectedFurniture =
     singleSel?.kind === 'furniture' ? plan.furniture.find((f) => f.id === singleSel.id) : undefined;
+  const selectedLed =
+    singleSel?.kind === 'led' ? (plan.ledStrips || []).find((s) => s.id === singleSel.id) : undefined;
   const selectedLabel =
     singleSel?.kind === 'label' ? plan.labels.find((l) => l.id === singleSel.id) : undefined;
 
@@ -665,6 +680,7 @@ export function App() {
             { id: 'dimension' as ToolType, label: 'Размер', icon: <Ruler size={18} /> },
             { id: 'text' as ToolType, label: 'Текст', icon: <Type size={18} /> },
             { id: 'furniture' as ToolType, label: 'Мебель', icon: <Armchair size={18} /> },
+            { id: 'led' as ToolType, label: 'LED', icon: <Lightbulb size={18} /> },
             { id: 'eraser' as ToolType, label: 'Удалить', icon: <Eraser size={18} /> },
           ].map((t) => (
             <button
@@ -917,6 +933,38 @@ export function App() {
                     }}
                   />
                 </div>
+                <div className="field-row">
+                  <label>Цена (₽)</label>
+                  <input
+                    className="field-input"
+                    type="number"
+                    min={0}
+                    step={100}
+                    placeholder="—"
+                    value={selectedWall.price ?? ''}
+                    onChange={(e) => {
+                      const val = e.target.value === '' ? undefined : Math.max(0, Number(e.target.value) || 0);
+                      updatePlan((p) => ({
+                        ...p,
+                        walls: p.walls.map((w) => (w.id === selectedWall.id ? { ...w, price: val } : w)),
+                      }));
+                    }}
+                  />
+                </div>
+                <div className="field-row">
+                  <label>Комментарий</label>
+                  <input
+                    className="field-input"
+                    placeholder="Заметка..."
+                    value={selectedWall.comment ?? ''}
+                    onChange={(e) =>
+                      updatePlan((p) => ({
+                        ...p,
+                        walls: p.walls.map((w) => (w.id === selectedWall.id ? { ...w, comment: e.target.value } : w)),
+                      }))
+                    }
+                  />
+                </div>
               </>
             )}
 
@@ -979,6 +1027,38 @@ export function App() {
                     </div>
                   </div>
                 )}
+                <div className="field-row">
+                  <label>Цена (₽)</label>
+                  <input
+                    className="field-input"
+                    type="number"
+                    min={0}
+                    step={100}
+                    placeholder="—"
+                    value={selectedOpening.price ?? ''}
+                    onChange={(e) => {
+                      const val = e.target.value === '' ? undefined : Math.max(0, Number(e.target.value) || 0);
+                      updatePlan((p) => ({
+                        ...p,
+                        openings: p.openings.map((o) => (o.id === selectedOpening.id ? { ...o, price: val } : o)),
+                      }));
+                    }}
+                  />
+                </div>
+                <div className="field-row">
+                  <label>Комментарий</label>
+                  <input
+                    className="field-input"
+                    placeholder="Заметка..."
+                    value={selectedOpening.comment ?? ''}
+                    onChange={(e) =>
+                      updatePlan((p) => ({
+                        ...p,
+                        openings: p.openings.map((o) => (o.id === selectedOpening.id ? { ...o, comment: e.target.value } : o)),
+                      }))
+                    }
+                  />
+                </div>
               </>
             )}
 
@@ -1138,6 +1218,22 @@ export function App() {
                     }}
                   />
                 </div>
+                <div className="field-row">
+                  <label>Комментарий</label>
+                  <input
+                    className="field-input"
+                    placeholder="Заметка..."
+                    value={selectedFurniture.comment ?? ''}
+                    onChange={(e) =>
+                      updatePlan((p) => ({
+                        ...p,
+                        furniture: p.furniture.map((f) =>
+                          f.id === selectedFurniture.id ? { ...f, comment: e.target.value } : f
+                        ),
+                      }))
+                    }
+                  />
+                </div>
                 {selectedFurniture.parts && selectedFurniture.parts.length > 0 && (
                   <div className="field-row">
                     <label>Состав</label>
@@ -1149,22 +1245,181 @@ export function App() {
               </>
             )}
 
+            {selectedLed && (
+              <>
+                <div className="field-row">
+                  <label>Название</label>
+                  <input
+                    className="field-input"
+                    value={selectedLed.label}
+                    onChange={(e) =>
+                      updatePlan((p) => ({
+                        ...p,
+                        ledStrips: (p.ledStrips || []).map((s) =>
+                          s.id === selectedLed.id ? { ...s, label: e.target.value } : s
+                        ),
+                      }))
+                    }
+                  />
+                </div>
+                <div className="field-row">
+                  <label>Длина</label>
+                  <span className="mono">{ledStripLengthM(selectedLed).toFixed(2)} м</span>
+                </div>
+                <div className="field-row">
+                  <label>Мощность (Вт/м)</label>
+                  <input
+                    className="field-input"
+                    type="number"
+                    step={0.6}
+                    min={1}
+                    value={selectedLed.wattsPerMeter}
+                    onChange={(e) => {
+                      const val = Math.max(1, Number(e.target.value) || 14.4);
+                      updatePlan((p) => ({
+                        ...p,
+                        ledStrips: (p.ledStrips || []).map((s) =>
+                          s.id === selectedLed.id ? { ...s, wattsPerMeter: val } : s
+                        ),
+                      }));
+                    }}
+                  />
+                </div>
+                <div className="field-row">
+                  <label>Напряжение</label>
+                  <select
+                    className="select-ctrl"
+                    value={selectedLed.voltage}
+                    onChange={(e) => {
+                      const v = Number(e.target.value) === 12 ? 12 : 24;
+                      updatePlan((p) => ({
+                        ...p,
+                        ledStrips: (p.ledStrips || []).map((s) =>
+                          s.id === selectedLed.id ? { ...s, voltage: v } : s
+                        ),
+                      }));
+                    }}
+                  >
+                    <option value={12}>12V</option>
+                    <option value={24}>24V</option>
+                  </select>
+                </div>
+                <div className="field-row">
+                  <label>Блок питания (+25%)</label>
+                  <span className="mono" style={{ color: 'var(--accent)', fontWeight: 600 }}>
+                    {pickStandardPsuWatts(ledStripLengthM(selectedLed) * selectedLed.wattsPerMeter * 1.25)} Вт
+                  </span>
+                </div>
+                <div className="field-row">
+                  <label>Цвет свечения</label>
+                  <input
+                    type="color"
+                    value={selectedLed.color}
+                    onChange={(e) => {
+                      const hex = e.target.value;
+                      updatePlan((p) => ({
+                        ...p,
+                        ledStrips: (p.ledStrips || []).map((s) =>
+                          s.id === selectedLed.id ? { ...s, color: hex } : s
+                        ),
+                      }));
+                    }}
+                    style={{ width: 28, height: 24, border: 'none', background: 'transparent', cursor: 'pointer' }}
+                  />
+                </div>
+                <div className="field-row">
+                  <label>Цена / м (₽)</label>
+                  <input
+                    className="field-input"
+                    type="number"
+                    min={0}
+                    step={50}
+                    placeholder="—"
+                    value={selectedLed.pricePerMeter ?? ''}
+                    onChange={(e) => {
+                      const val = e.target.value === '' ? undefined : Math.max(0, Number(e.target.value) || 0);
+                      updatePlan((p) => ({
+                        ...p,
+                        ledStrips: (p.ledStrips || []).map((s) =>
+                          s.id === selectedLed.id ? { ...s, pricePerMeter: val } : s
+                        ),
+                      }));
+                    }}
+                  />
+                </div>
+                <div className="field-row">
+                  <label>Комментарий</label>
+                  <input
+                    className="field-input"
+                    placeholder="Заметка..."
+                    value={selectedLed.comment ?? ''}
+                    onChange={(e) =>
+                      updatePlan((p) => ({
+                        ...p,
+                        ledStrips: (p.ledStrips || []).map((s) =>
+                          s.id === selectedLed.id ? { ...s, comment: e.target.value } : s
+                        ),
+                      }))
+                    }
+                  />
+                </div>
+              </>
+            )}
+
             {selectedLabel && (
-              <div className="field-row">
-                <label>Текст</label>
-                <input
-                  className="field-input"
-                  value={selectedLabel.text}
-                  onChange={(e) =>
-                    updatePlan((p) => ({
-                      ...p,
-                      labels: p.labels.map((l) =>
-                        l.id === selectedLabel.id ? { ...l, text: e.target.value } : l
-                      ),
-                    }))
-                  }
-                />
-              </div>
+              <>
+                <div className="field-row">
+                  <label>Текст</label>
+                  <input
+                    className="field-input"
+                    value={selectedLabel.text}
+                    onChange={(e) =>
+                      updatePlan((p) => ({
+                        ...p,
+                        labels: p.labels.map((l) =>
+                          l.id === selectedLabel.id ? { ...l, text: e.target.value } : l
+                        ),
+                      }))
+                    }
+                  />
+                </div>
+                <div className="field-row">
+                  <label>Цена (₽)</label>
+                  <input
+                    className="field-input"
+                    type="number"
+                    min={0}
+                    step={100}
+                    placeholder="—"
+                    value={selectedLabel.price ?? ''}
+                    onChange={(e) => {
+                      const val = e.target.value === '' ? undefined : Math.max(0, Number(e.target.value) || 0);
+                      updatePlan((p) => ({
+                        ...p,
+                        labels: p.labels.map((l) =>
+                          l.id === selectedLabel.id ? { ...l, price: val } : l
+                        ),
+                      }));
+                    }}
+                  />
+                </div>
+                <div className="field-row">
+                  <label>Комментарий</label>
+                  <input
+                    className="field-input"
+                    placeholder="Заметка..."
+                    value={selectedLabel.comment ?? ''}
+                    onChange={(e) =>
+                      updatePlan((p) => ({
+                        ...p,
+                        labels: p.labels.map((l) =>
+                          l.id === selectedLabel.id ? { ...l, comment: e.target.value } : l
+                        ),
+                      }))
+                    }
+                  />
+                </div>
+              </>
             )}
           </div>
 
@@ -1220,6 +1475,7 @@ export function App() {
                 ['dimensions', 'Размерные линии'],
                 ['autoDimensions', 'Авто-размеры между объектами'],
                 ['furniture', 'Мебель и сантехника'],
+                ['ledStrips', 'Светодиодные ленты'],
                 ['labels', 'Подписи помещений'],
                 ['underlay', 'Подложка для обводки'],
               ] as Array<[keyof LayerVisibility, string]>
@@ -1383,45 +1639,179 @@ export function App() {
                             {items.map((item) => {
                               const checked = roomCheckedIds.includes(item.id);
                               const isSel = selection.some((s) => s.kind === 'furniture' && s.id === item.id);
+                              const isItemOpen = expandedRoomObjectId === item.id;
                               return (
-                                <div
-                                  key={item.id}
-                                  className={`room-item-btn ${isSel ? 'active' : ''}`}
-                                >
-                                  <label style={{ display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer', flex: 1 }}>
-                                    <input
-                                      type="checkbox"
-                                      checked={checked}
-                                      onChange={(e) => {
-                                        if (e.target.checked) {
-                                          setRoomCheckedIds((prev) => [...prev, item.id]);
-                                        } else {
-                                          setRoomCheckedIds((prev) => prev.filter((id) => id !== item.id));
-                                        }
-                                      }}
-                                    />
-                                    <span
-                                      onClick={(e) => {
-                                        e.preventDefault();
-                                        setTool('select');
-                                        if (e.ctrlKey || e.metaKey) {
-                                          setSelection((prev) =>
-                                            prev.some((s) => s.kind === 'furniture' && s.id === item.id)
-                                              ? prev.filter((s) => !(s.kind === 'furniture' && s.id === item.id))
-                                              : [...prev, { kind: 'furniture', id: item.id }]
-                                          );
-                                        } else {
-                                          setSelection([{ kind: 'furniture', id: item.id }]);
-                                        }
+                                <div key={item.id} style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                                  <div className={`room-item-btn ${isSel ? 'active' : ''}`}>
+                                    <label style={{ display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer', flex: 1 }}>
+                                      <input
+                                        type="checkbox"
+                                        checked={checked}
+                                        onChange={(e) => {
+                                          if (e.target.checked) {
+                                            setRoomCheckedIds((prev) => [...prev, item.id]);
+                                          } else {
+                                            setRoomCheckedIds((prev) => prev.filter((id) => id !== item.id));
+                                          }
+                                        }}
+                                      />
+                                      <span
+                                        onClick={(e) => {
+                                          e.preventDefault();
+                                          setTool('select');
+                                          if (e.ctrlKey || e.metaKey) {
+                                            setSelection((prev) =>
+                                              prev.some((s) => s.kind === 'furniture' && s.id === item.id)
+                                                ? prev.filter((s) => !(s.kind === 'furniture' && s.id === item.id))
+                                                : [...prev, { kind: 'furniture', id: item.id }]
+                                            );
+                                          } else {
+                                            setSelection([{ kind: 'furniture', id: item.id }]);
+                                          }
+                                        }}
+                                      >
+                                        {item.label}
+                                      </span>
+                                    </label>
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                                      <span className="mono" style={{ color: 'var(--text-muted)', fontSize: 10 }}>
+                                        {item.price !== undefined ? formatPrice(item.price, item.currency) : `${item.width / 10}×${item.depth / 10}`}
+                                      </span>
+                                      <button
+                                        type="button"
+                                        className="btn"
+                                        style={{ height: 20, padding: '0 5px', fontSize: 10 }}
+                                        title="Раскрыть параметры объекта"
+                                        onClick={() => setExpandedRoomObjectId(isItemOpen ? null : item.id)}
+                                      >
+                                        {isItemOpen ? 'Скрыть' : 'Раскрыть'}
+                                      </button>
+                                    </div>
+                                  </div>
+                                  {isItemOpen && (
+                                    <div
+                                      style={{
+                                        padding: '6px 8px',
+                                        background: 'var(--bg-app)',
+                                        border: '1px solid var(--border-strong)',
+                                        borderRadius: 5,
+                                        display: 'flex',
+                                        flexDirection: 'column',
+                                        gap: 4,
+                                        fontSize: 11,
                                       }}
                                     >
-                                      {item.label}
-                                    </span>
-                                  </label>
-                                  <span className="mono" style={{ color: 'var(--text-muted)', fontSize: 11 }}>
-                                    {item.width / 10}×{item.depth / 10} см
-                                    {item.price !== undefined ? ` • ${formatPrice(item.price, item.currency)}` : ''}
-                                  </span>
+                                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 4 }}>
+                                        <label style={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
+                                          <span style={{ color: 'var(--text-muted)', fontSize: 10 }}>Ш (мм)</span>
+                                          <input
+                                            className="field-input"
+                                            style={{ width: '100%', height: 22, fontSize: 11 }}
+                                            type="number"
+                                            step={50}
+                                            value={item.width}
+                                            onChange={(e) => {
+                                              const v = Math.max(100, Number(e.target.value) || 600);
+                                              updatePlan((p) => ({
+                                                ...p,
+                                                furniture: p.furniture.map((f) => (f.id === item.id ? { ...f, width: v } : f)),
+                                              }));
+                                            }}
+                                          />
+                                        </label>
+                                        <label style={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
+                                          <span style={{ color: 'var(--text-muted)', fontSize: 10 }}>Г (мм)</span>
+                                          <input
+                                            className="field-input"
+                                            style={{ width: '100%', height: 22, fontSize: 11 }}
+                                            type="number"
+                                            step={50}
+                                            value={item.depth}
+                                            onChange={(e) => {
+                                              const v = Math.max(100, Number(e.target.value) || 600);
+                                              updatePlan((p) => ({
+                                                ...p,
+                                                furniture: p.furniture.map((f) => (f.id === item.id ? { ...f, depth: v } : f)),
+                                              }));
+                                            }}
+                                          />
+                                        </label>
+                                        <label style={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
+                                          <span style={{ color: 'var(--text-muted)', fontSize: 10 }}>В (мм)</span>
+                                          <input
+                                            className="field-input"
+                                            style={{ width: '100%', height: 22, fontSize: 11 }}
+                                            type="number"
+                                            step={50}
+                                            value={item.height}
+                                            onChange={(e) => {
+                                              const v = Math.max(50, Number(e.target.value) || 750);
+                                              updatePlan((p) => ({
+                                                ...p,
+                                                furniture: p.furniture.map((f) => (f.id === item.id ? { ...f, height: v } : f)),
+                                              }));
+                                            }}
+                                          />
+                                        </label>
+                                      </div>
+                                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 4 }}>
+                                        <label style={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
+                                          <span style={{ color: 'var(--text-muted)', fontSize: 10 }}>Поворот (°)</span>
+                                          <input
+                                            className="field-input"
+                                            style={{ width: '100%', height: 22, fontSize: 11 }}
+                                            type="number"
+                                            step={15}
+                                            value={item.rotation}
+                                            onChange={(e) => {
+                                              const v = Number(e.target.value) || 0;
+                                              updatePlan((p) => ({
+                                                ...p,
+                                                furniture: p.furniture.map((f) => (f.id === item.id ? { ...f, rotation: v } : f)),
+                                              }));
+                                            }}
+                                          />
+                                        </label>
+                                        <label style={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
+                                          <span style={{ color: 'var(--text-muted)', fontSize: 10 }}>Стоимость (₽)</span>
+                                          <input
+                                            className="field-input"
+                                            style={{ width: '100%', height: 22, fontSize: 11 }}
+                                            type="number"
+                                            min={0}
+                                            step={100}
+                                            placeholder="—"
+                                            value={item.price ?? ''}
+                                            onChange={(e) => {
+                                              const raw = e.target.value;
+                                              const v = raw === '' ? undefined : Math.max(0, Number(raw) || 0);
+                                              updatePlan((p) => ({
+                                                ...p,
+                                                furniture: p.furniture.map((f) => (f.id === item.id ? { ...f, price: v } : f)),
+                                              }));
+                                            }}
+                                          />
+                                        </label>
+                                      </div>
+                                      <label style={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
+                                        <span style={{ color: 'var(--text-muted)', fontSize: 10 }}>Комментарий</span>
+                                        <input
+                                          className="field-input"
+                                          style={{ width: '100%', height: 22, fontSize: 11 }}
+                                          placeholder="Заметка по объекту..."
+                                          value={item.comment ?? ''}
+                                          onChange={(e) =>
+                                            updatePlan((p) => ({
+                                              ...p,
+                                              furniture: p.furniture.map((f) =>
+                                                f.id === item.id ? { ...f, comment: e.target.value } : f
+                                              ),
+                                            }))
+                                          }
+                                        />
+                                      </label>
+                                    </div>
+                                  )}
                                 </div>
                               );
                             })}
@@ -1778,6 +2168,75 @@ export function App() {
                   </div>
                 );
               })}
+            </div>
+
+            {/* LED Strip & PSU Calculator Section */}
+            <div
+              style={{
+                background: 'var(--bg-panel-elevated)',
+                border: '1px solid var(--border-strong)',
+                borderRadius: 8,
+                padding: 10,
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 6,
+              }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <span style={{ fontWeight: 700, display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <Lightbulb size={14} color="#fde047" /> Светодиодные ленты и блоки питания
+                </span>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11 }}>
+                  <span style={{ color: 'var(--text-secondary)' }}>Запас БП:</span>
+                  <select
+                    className="select-ctrl"
+                    style={{ height: 24, fontSize: 11 }}
+                    value={ledReservePercent}
+                    onChange={(e) => setLedReservePercent(Number(e.target.value) || 25)}
+                  >
+                    <option value={20}>+20%</option>
+                    <option value={25}>+25% (рек.)</option>
+                    <option value={30}>+30%</option>
+                  </select>
+                </label>
+              </div>
+              {ledSummary.items.length === 0 ? (
+                <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                  На плане нет LED-лент. Выберите инструмент «LED» на левой панели, чтобы нарисовать трассу.
+                </div>
+              ) : (
+                <>
+                  {ledSummary.items.map((it) => (
+                    <div
+                      key={it.id}
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        fontSize: 11,
+                        padding: '3px 6px',
+                        background: 'var(--bg-app)',
+                        borderRadius: 4,
+                      }}
+                    >
+                      <span>
+                        {it.label} ({it.lengthM.toFixed(2)} м × {it.wattsPerMeter} Вт/м, {it.voltage}V)
+                      </span>
+                      <span className="mono" style={{ color: 'var(--accent)' }}>
+                        {it.rawWatts.toFixed(1)} Вт → БП <strong>{it.psuNominalWatts} Вт</strong> ({it.amps.toFixed(1)} А)
+                      </span>
+                    </div>
+                  ))}
+                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, paddingTop: 4, borderTop: '1px solid var(--border-subtle)' }}>
+                    <span style={{ color: 'var(--text-secondary)' }}>
+                      Итого LED: {ledSummary.totalLengthM.toFixed(2)} м • {ledSummary.totalRawWatts.toFixed(0)} Вт
+                    </span>
+                    <span className="mono" style={{ color: '#fde047', fontWeight: 700 }}>
+                      {ledSummary.psu12VNominal > 0 ? `12V БП: ${ledSummary.psu12VNominal} Вт ` : ''}
+                      {ledSummary.psu24VNominal > 0 ? `24V БП: ${ledSummary.psu24VNominal} Вт` : ''}
+                    </span>
+                  </div>
+                </>
+              )}
             </div>
 
             {/* Grand totals */}

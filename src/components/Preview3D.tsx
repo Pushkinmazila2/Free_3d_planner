@@ -319,6 +319,26 @@ export const Preview3D: React.FC<Preview3DProps> = ({ plan, rooms }) => {
         group.add(fg);
       }
     }
+
+    // LED Strips in 3D (glowing ceiling/niche tubes)
+    for (const strip of plan.ledStrips || []) {
+      if (strip.points.length < 2) continue;
+      const elevM = (strip.elevationMm ?? 2620) / 1000;
+      const ledMat = new THREE.MeshBasicMaterial({ color: strip.color || '#fde047' });
+      for (let i = 0; i < strip.points.length - 1; i++) {
+        const a = strip.points[i];
+        const b = strip.points[i + 1];
+        const dx = (b.x - a.x) / 1000;
+        const dz = (b.y - a.y) / 1000;
+        const segLen = Math.hypot(dx, dz);
+        if (segLen < 0.02) continue;
+        const segGeo = new THREE.BoxGeometry(segLen, 0.025, 0.025);
+        const mesh = new THREE.Mesh(segGeo, ledMat);
+        mesh.position.set((a.x + b.x) / 2000, elevM, (a.y + b.y) / 2000);
+        mesh.rotation.y = -Math.atan2(dz, dx);
+        group.add(mesh);
+      }
+    }
   }, [plan, rooms]);
 
   return (

@@ -37,6 +37,7 @@ export interface RenderOptions {
   draftCursor?: Point | null;
   rectStart?: Point | null;
   dimStart?: Point | null;
+  draftLedPoints?: Point[];
   calibratePts?: Point[];
   snapIndicator?: {
     point: Point;
@@ -238,6 +239,7 @@ export function renderFloorPlan2D(opts: RenderOptions) {
     draftCursor,
     rectStart,
     dimStart,
+    draftLedPoints,
     calibratePts,
     snapIndicator,
   } = opts;
@@ -499,7 +501,50 @@ export function renderFloorPlan2D(opts: RenderOptions) {
     }
   }
 
-  // 9. Draft Wall / Rect / Dim / Calibrate previews
+  // 8b. LED Strips
+  if (layers.ledStrips && plan.ledStrips && plan.ledStrips.length > 0) {
+    for (const strip of plan.ledStrips) {
+      if (strip.points.length < 2) continue;
+      const isSelected = hasSel('led', strip.id);
+      ctx.save();
+      // Glow halo
+      ctx.strokeStyle = strip.color || '#fde047';
+      ctx.globalAlpha = isSelected ? 0.5 : 0.28;
+      ctx.lineWidth = 10 / zoom;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.beginPath();
+      ctx.moveTo(strip.points[0].x, strip.points[0].y);
+      for (let i = 1; i < strip.points.length; i++) {
+        ctx.lineTo(strip.points[i].x, strip.points[i].y);
+      }
+      ctx.stroke();
+
+      // Core dashed LED line
+      ctx.globalAlpha = 1;
+      ctx.strokeStyle = isSelected ? '#38bdf8' : strip.color || '#fde047';
+      ctx.lineWidth = 3 / zoom;
+      ctx.setLineDash([8 / zoom, 4 / zoom]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Length & Wattage badge at midpoint
+      let lenMm = 0;
+      for (let i = 0; i < strip.points.length - 1; i++) {
+        lenMm += Math.hypot(strip.points[i + 1].x - strip.points[i].x, strip.points[i + 1].y - strip.points[i].y);
+      }
+      const lenM = lenMm / 1000;
+      const watts = lenM * strip.wattsPerMeter;
+      const midPt = strip.points[Math.floor(strip.points.length / 2)];
+      ctx.fillStyle = strip.color || '#fde047';
+      ctx.font = `700 ${Math.round(11 / zoom)}px Inter, sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.fillText(`LED ${lenM.toFixed(1)}м • ${Math.round(watts)}Вт`, midPt.x, midPt.y - 12 / zoom);
+      ctx.restore();
+    }
+  }
+
+  // 9. Draft Wall / Rect / Dim / LED / Calibrate previews
   if (draftWallStart && draftCursor) {
     ctx.strokeStyle = '#38bdf8';
     ctx.lineWidth = 150;
@@ -592,6 +637,24 @@ export function renderFloorPlan2D(opts: RenderOptions) {
     ctx.lineTo(draftCursor.x, draftCursor.y);
     ctx.stroke();
     ctx.setLineDash([]);
+  }
+
+  if (draftLedPoints && draftLedPoints.length > 0) {
+    ctx.save();
+    ctx.strokeStyle = '#fde047';
+    ctx.lineWidth = 3 / zoom;
+    ctx.setLineDash([7 / zoom, 4 / zoom]);
+    ctx.beginPath();
+    ctx.moveTo(draftLedPoints[0].x, draftLedPoints[0].y);
+    for (let i = 1; i < draftLedPoints.length; i++) {
+      ctx.lineTo(draftLedPoints[i].x, draftLedPoints[i].y);
+    }
+    if (draftCursor) {
+      ctx.lineTo(draftCursor.x, draftCursor.y);
+    }
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
   }
 
   if (calibratePts && calibratePts.length > 0) {
@@ -742,6 +805,16 @@ export function renderFloorPlan2D(opts: RenderOptions) {
       const l = plan.labels.find((x) => x.id === target.id);
       if (l) {
         ctx.strokeRect(l.x - 450, l.y - 160, 900, 320);
+      }
+    } else if (target.kind === 'led') {
+      const strip = plan.ledStrips?.find((x) => x.id === target.id);
+      if (strip) {
+        for (const pt of strip.points) {
+          ctx.fillStyle = '#fde047';
+          ctx.beginPath();
+          ctx.arc(pt.x, pt.y, 5 / zoom, 0, Math.PI * 2);
+          ctx.fill();
+        }
       }
     }
     ctx.restore();

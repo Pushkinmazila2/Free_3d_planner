@@ -63,6 +63,7 @@ export async function exportToPng(
       dimensions: options.showManualDimensions,
       autoDimensions: false,
       furniture: options.showFurniture,
+      ledStrips: true,
       labels: options.showLabels,
       underlay: false,
       rooms: options.showRooms,

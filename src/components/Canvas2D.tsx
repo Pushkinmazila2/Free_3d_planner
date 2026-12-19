@@ -76,6 +76,7 @@ export const Canvas2D: React.FC<Canvas2DProps> = ({
   const [draftWallStart, setDraftWallStart] = useState<Point | null>(null);
   const [rectStart, setRectStart] = useState<Point | null>(null);
   const [dimStart, setDimStart] = useState<Point | null>(null);
+  const [draftLedPoints, setDraftLedPoints] = useState<Point[]>([]);
   const [calibratePts, setCalibratePts] = useState<Point[]>([]);
   const [cursorWorld, setCursorWorld] = useState<Point | null>(null);
   const [snapInfo, setSnapInfo] = useState<{
@@ -118,9 +119,35 @@ export const Canvas2D: React.FC<Canvas2DProps> = ({
     setDraftWallStart(null);
     setRectStart(null);
     setDimStart(null);
+    setDraftLedPoints([]);
     setCalibratePts([]);
     setTypedLength('');
   }, [tool]);
+
+  const commitLedStrip = (pts: Point[]) => {
+    if (pts.length < 2) {
+      setDraftLedPoints([]);
+      return;
+    }
+    const newId = uid('led');
+    onChangePlan((prev) => ({
+      ...prev,
+      ledStrips: [
+        ...(prev.ledStrips || []),
+        {
+          id: newId,
+          label: `LED-лента ${(prev.ledStrips?.length || 0) + 1}`,
+          points: pts,
+          wattsPerMeter: 14.4,
+          voltage: 24,
+          color: '#fde047',
+          elevationMm: 2620,
+        },
+      ],
+    }));
+    setDraftLedPoints([]);
+    onSelect([{ kind: 'led', id: newId }]);
+  };
 
   // Keyboard handling for Wall length entry & Esc
   useEffect(() => {
@@ -130,8 +157,13 @@ export const Canvas2D: React.FC<Canvas2DProps> = ({
         setDraftWallStart(null);
         setRectStart(null);
         setDimStart(null);
+        setDraftLedPoints([]);
         setCalibratePts([]);
         setTypedLength('');
+        return;
+      }
+      if (tool === 'led' && e.key === 'Enter' && draftLedPoints.length >= 2) {
+        commitLedStrip(draftLedPoints);
         return;
       }
       if (tool === 'wall' && draftWallStart) {
@@ -228,6 +260,7 @@ export const Canvas2D: React.FC<Canvas2DProps> = ({
         draftCursor: cursorWorld,
         rectStart,
         dimStart,
+        draftLedPoints,
         calibratePts,
         snapIndicator: snapInfo,
       });
@@ -251,6 +284,7 @@ export const Canvas2D: React.FC<Canvas2DProps> = ({
     draftWallStart,
     rectStart,
     dimStart,
+    draftLedPoints,
     calibratePts,
     cursorWorld,
     snapInfo,
@@ -319,6 +353,15 @@ export const Canvas2D: React.FC<Canvas2DProps> = ({
       }
     }
 
+    // 6. LED strips
+    for (const strip of plan.ledStrips || []) {
+      for (let i = 0; i < strip.points.length - 1; i++) {
+        if (projectPointOnSegment(world, strip.points[i], strip.points[i + 1]).distance <= tol) {
+          return { kind: 'led', id: strip.id };
+        }
+      }
+    }
+
     return null;
   };
 
@@ -343,7 +386,7 @@ export const Canvas2D: React.FC<Canvas2DProps> = ({
       gridSizeMm,
       snapEndpoints,
       endpointRadiusMm: Math.max(180, 14 / zoom),
-      orthoAnchor: draftWallStart || rectStart || dimStart,
+      orthoAnchor: draftWallStart || rectStart || dimStart || (draftLedPoints.length > 0 ? draftLedPoints[draftLedPoints.length - 1] : null),
       orthoEnabled,
     });
     const pt = snapped.point;
@@ -565,6 +608,11 @@ export const Canvas2D: React.FC<Canvas2DProps> = ({
       return;
     }
 
+    if (tool === 'led') {
+      setDraftLedPoints((prev) => [...prev, pt]);
+      return;
+    }
+
     if (tool === 'calibrate') {
       const next = [...calibratePts, rawWorld];
       if (next.length >= 2) {
@@ -592,6 +640,7 @@ export const Canvas2D: React.FC<Canvas2DProps> = ({
         if (hit.kind === 'furniture') return { ...prev, furniture: prev.furniture.filter((f) => f.id !== hit.id) };
         if (hit.kind === 'dimension') return { ...prev, dimensions: prev.dimensions.filter((d) => d.id !== hit.id) };
         if (hit.kind === 'label') return { ...prev, labels: prev.labels.filter((l) => l.id !== hit.id) };
+        if (hit.kind === 'led') return { ...prev, ledStrips: (prev.ledStrips || []).filter((s) => s.id !== hit.id) };
         return prev;
       });
       onSelect([]);
@@ -616,7 +665,7 @@ export const Canvas2D: React.FC<Canvas2DProps> = ({
       gridSizeMm,
       snapEndpoints,
       endpointRadiusMm: Math.max(180, 14 / zoom),
-      orthoAnchor: draftWallStart || rectStart || dimStart,
+      orthoAnchor: draftWallStart || rectStart || dimStart || (draftLedPoints.length > 0 ? draftLedPoints[draftLedPoints.length - 1] : null),
       orthoEnabled,
     });
     setCursorWorld(snapped.point);
@@ -799,6 +848,11 @@ export const Canvas2D: React.FC<Canvas2DProps> = ({
             collected.push({ kind: 'dimension', id: d.id });
           }
         }
+        for (const strip of plan.ledStrips || []) {
+          if (strip.points.some((p) => inside(p.x, p.y))) {
+            collected.push({ kind: 'led', id: strip.id });
+          }
+        }
         if (e.ctrlKey || e.metaKey) {
           const merged = [...selection];
           for (const item of collected) {
@@ -837,9 +891,19 @@ export const Canvas2D: React.FC<Canvas2DProps> = ({
       style={{ width: '100%', height: '100%', position: 'relative', cursor: tool === 'select' ? 'default' : 'crosshair' }}
       onContextMenu={(e) => {
         e.preventDefault();
+        if (tool === 'led' && draftLedPoints.length >= 2) {
+          commitLedStrip(draftLedPoints);
+          return;
+        }
         setDraftWallStart(null);
         setRectStart(null);
         setDimStart(null);
+        setDraftLedPoints([]);
+      }}
+      onDoubleClick={() => {
+        if (tool === 'led' && draftLedPoints.length >= 2) {
+          commitLedStrip(draftLedPoints);
+        }
       }}
     >
       <canvas
@@ -856,6 +920,14 @@ export const Canvas2D: React.FC<Canvas2DProps> = ({
           <span>Длина стены:</span>
           <span className="hud-kbd">{typedLength || 'введите число + Enter'}</span>
           <span style={{ color: 'var(--text-secondary)' }}>Esc — завершить цепочку</span>
+        </div>
+      )}
+
+      {tool === 'led' && draftLedPoints.length > 0 && (
+        <div className="hud-overlay">
+          <span>LED-лента ({draftLedPoints.length} т.):</span>
+          <span className="hud-kbd">Enter / ПКМ / Двойной клик — завершить</span>
+          <span style={{ color: 'var(--text-secondary)' }}>Esc — отмена</span>
         </div>
       )}
 

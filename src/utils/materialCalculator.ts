@@ -1,4 +1,4 @@
-import { DetectedRoom, FloorPlanState } from '../types/cad';
+import { DetectedRoom, FloorPlanState, LedStrip } from '../types/cad';
 import { wallLength } from './geometry';
 
 export type SurfaceKind = 'walls' | 'ceiling' | 'floor';
@@ -177,5 +177,102 @@ export function calculateMaterialEstimates(
     totalMaterialsCost,
     totalFurnitureCost,
     grandTotalCost: totalMaterialsCost + totalFurnitureCost,
+  };
+}
+
+const STANDARD_PSU_WATTS = [30, 60, 100, 150, 200, 250, 300, 400, 500, 600, 800, 1000];
+
+export function pickStandardPsuWatts(requiredWatts: number): number {
+  if (requiredWatts <= 0) return 0;
+  for (const w of STANDARD_PSU_WATTS) {
+    if (w >= requiredWatts) return w;
+  }
+  return Math.ceil(requiredWatts / 100) * 100;
+}
+
+export function ledStripLengthM(strip: LedStrip): number {
+  let mm = 0;
+  for (let i = 0; i < strip.points.length - 1; i++) {
+    mm += Math.hypot(
+      strip.points[i + 1].x - strip.points[i].x,
+      strip.points[i + 1].y - strip.points[i].y
+    );
+  }
+  return mm / 1000;
+}
+
+export interface LedStripPowerItem {
+  id: string;
+  label: string;
+  lengthM: number;
+  wattsPerMeter: number;
+  voltage: 12 | 24;
+  rawWatts: number;
+  recommendedWatts: number;
+  psuNominalWatts: number;
+  amps: number;
+  cost: number;
+}
+
+export interface LedPowerSummary {
+  items: LedStripPowerItem[];
+  totalLengthM: number;
+  totalRawWatts: number;
+  totalRecommendedWatts: number;
+  watts12V: number;
+  watts24V: number;
+  psu12VNominal: number;
+  psu24VNominal: number;
+  totalCost: number;
+}
+
+export function calculateLedPowerSummary(
+  strips: LedStrip[],
+  reservePercent = 25
+): LedPowerSummary {
+  const mult = 1 + Math.max(0, reservePercent) / 100;
+  const items: LedStripPowerItem[] = strips.map((s) => {
+    const lengthM = ledStripLengthM(s);
+    const rawWatts = lengthM * s.wattsPerMeter;
+    const recommendedWatts = rawWatts * mult;
+    const psuNominalWatts = pickStandardPsuWatts(recommendedWatts);
+    const amps = recommendedWatts / s.voltage;
+    const cost =
+      s.price !== undefined
+        ? s.price
+        : s.pricePerMeter !== undefined
+        ? lengthM * s.pricePerMeter
+        : 0;
+    return {
+      id: s.id,
+      label: s.label,
+      lengthM,
+      wattsPerMeter: s.wattsPerMeter,
+      voltage: s.voltage,
+      rawWatts,
+      recommendedWatts,
+      psuNominalWatts,
+      amps,
+      cost,
+    };
+  });
+
+  const watts12V = items
+    .filter((i) => i.voltage === 12)
+    .reduce((s, i) => s + i.recommendedWatts, 0);
+  const watts24V = items
+    .filter((i) => i.voltage === 24)
+    .reduce((s, i) => s + i.recommendedWatts, 0);
+
+  return {
+    items,
+    totalLengthM: items.reduce((s, i) => s + i.lengthM, 0),
+    totalRawWatts: items.reduce((s, i) => s + i.rawWatts, 0),
+    totalRecommendedWatts: items.reduce((s, i) => s + i.recommendedWatts, 0),
+    watts12V,
+    watts24V,
+    psu12VNominal: pickStandardPsuWatts(watts12V),
+    psu24VNominal: pickStandardPsuWatts(watts24V),
+    totalCost: items.reduce((s, i) => s + i.cost, 0),
   };
 }

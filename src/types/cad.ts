@@ -9,6 +9,7 @@ export type ToolType =
   | 'dimension'
   | 'text'
   | 'furniture'
+  | 'led'
   | 'calibrate'
   | 'eraser';
 
@@ -27,6 +28,8 @@ export interface Wall {
   y2: number;
   thickness: number; // mm
   height: number; // mm
+  price?: number;
+  comment?: string;
 }
 
 export interface Opening {
@@ -39,6 +42,8 @@ export interface Opening {
   sillHeight: number; // mm
   swingDir: 1 | -1;
   flipHinge?: boolean;
+  price?: number;
+  comment?: string;
 }
 
 export type FurnitureSymbolType =
@@ -88,6 +93,20 @@ export interface FurnitureItem {
   parts?: ObjectPart[];
   price?: number;
   currency?: string;
+  comment?: string;
+}
+
+export interface LedStrip {
+  id: string;
+  label: string;
+  points: Point[]; // mm polyline
+  wattsPerMeter: number; // W/m
+  voltage: 12 | 24;
+  color: string;
+  elevationMm?: number; // height from floor in 3D
+  pricePerMeter?: number;
+  price?: number;
+  comment?: string;
 }
 
 export interface DimensionLine {
@@ -104,6 +123,8 @@ export interface TextLabel {
   x: number;
   y: number;
   text: string;
+  price?: number;
+  comment?: string;
 }
 
 export interface UnderlayImage {
@@ -122,6 +143,7 @@ export interface LayerVisibility {
   dimensions: boolean;
   autoDimensions: boolean;
   furniture: boolean;
+  ledStrips: boolean;
   labels: boolean;
   underlay: boolean;
   rooms: boolean;
@@ -142,6 +164,7 @@ export interface FloorPlanState {
   walls: Wall[];
   openings: Opening[];
   furniture: FurnitureItem[];
+  ledStrips?: LedStrip[];
   dimensions: DimensionLine[];
   labels: TextLabel[];
   underlay: UnderlayImage | null;
@@ -151,6 +174,7 @@ export type SelectionItem =
   | { kind: 'wall'; id: string }
   | { kind: 'opening'; id: string }
   | { kind: 'furniture'; id: string }
+  | { kind: 'led'; id: string }
   | { kind: 'dimension'; id: string }
   | { kind: 'label'; id: string };
 

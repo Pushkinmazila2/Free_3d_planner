@@ -493,49 +493,6 @@ export function computeNearestClearances(
   return rays;
 }
 
-/**
- * Keep doors and windows at their exact physical world position and width
- * when one or more walls are resized or reshaped.
- */
-export function recomputeOpeningsForUpdatedWalls(
-  prevWalls: Wall[],
-  nextWalls: Wall[],
-  openings: Opening[]
-): Opening[] {
-  const prevMap = new Map(prevWalls.map((w) => [w.id, w]));
-  const nextMap = new Map(nextWalls.map((w) => [w.id, w]));
-
-  return openings.map((op) => {
-    const oldW = prevMap.get(op.wallId);
-    const newW = nextMap.get(op.wallId);
-    if (!oldW || !newW) return op;
-    if (
-      oldW.x1 === newW.x1 &&
-      oldW.y1 === newW.y1 &&
-      oldW.x2 === newW.x2 &&
-      oldW.y2 === newW.y2
-    ) {
-      return op;
-    }
-
-    const oldCenter: Point = {
-      x: oldW.x1 + (oldW.x2 - oldW.x1) * op.offset,
-      y: oldW.y1 + (oldW.y2 - oldW.y1) * op.offset,
-    };
-    const newLen = wallLength(newW);
-    if (newLen < 10) return op;
-
-    const proj = projectPointOnSegment(
-      oldCenter,
-      { x: newW.x1, y: newW.y1 },
-      { x: newW.x2, y: newW.y2 }
-    );
-    const marginT = Math.min(0.45, (op.width / 2 + 20) / newLen);
-    const clampedT = Math.max(marginT, Math.min(1 - marginT, proj.t));
-    return { ...op, offset: clampedT };
-  });
-}
-
 export function getRoomContents(
   room: DetectedRoom,
   furniture: FurnitureItem[],
@@ -579,49 +536,6 @@ export function computeOpeningWallDistances(opening: Opening, wall: Wall): Clear
     });
   }
   return rays;
-}
-
-/**
- * Keep doors and windows at their exact physical world position and width
- * when one or more walls are resized or reshaped.
- */
-export function recomputeOpeningsForUpdatedWalls(
-  prevWalls: Wall[],
-  nextWalls: Wall[],
-  openings: Opening[]
-): Opening[] {
-  const prevMap = new Map(prevWalls.map((w) => [w.id, w]));
-  const nextMap = new Map(nextWalls.map((w) => [w.id, w]));
-
-  return openings.map((op) => {
-    const oldW = prevMap.get(op.wallId);
-    const newW = nextMap.get(op.wallId);
-    if (!oldW || !newW) return op;
-    if (
-      oldW.x1 === newW.x1 &&
-      oldW.y1 === newW.y1 &&
-      oldW.x2 === newW.x2 &&
-      oldW.y2 === newW.y2
-    ) {
-      return op;
-    }
-
-    const oldCenter: Point = {
-      x: oldW.x1 + (oldW.x2 - oldW.x1) * op.offset,
-      y: oldW.y1 + (oldW.y2 - oldW.y1) * op.offset,
-    };
-    const newLen = wallLength(newW);
-    if (newLen < 10) return op;
-
-    const proj = projectPointOnSegment(
-      oldCenter,
-      { x: newW.x1, y: newW.y1 },
-      { x: newW.x2, y: newW.y2 }
-    );
-    const marginT = Math.min(0.45, (op.width / 2 + 20) / newLen);
-    const clampedT = Math.max(marginT, Math.min(1 - marginT, proj.t));
-    return { ...op, offset: clampedT };
-  });
 }
 
 /**
@@ -669,49 +583,6 @@ export function collectAutoDimensionRays(
   }
 
   return rays;
-}
-
-/**
- * Keep doors and windows at their exact physical world position and width
- * when one or more walls are resized or reshaped.
- */
-export function recomputeOpeningsForUpdatedWalls(
-  prevWalls: Wall[],
-  nextWalls: Wall[],
-  openings: Opening[]
-): Opening[] {
-  const prevMap = new Map(prevWalls.map((w) => [w.id, w]));
-  const nextMap = new Map(nextWalls.map((w) => [w.id, w]));
-
-  return openings.map((op) => {
-    const oldW = prevMap.get(op.wallId);
-    const newW = nextMap.get(op.wallId);
-    if (!oldW || !newW) return op;
-    if (
-      oldW.x1 === newW.x1 &&
-      oldW.y1 === newW.y1 &&
-      oldW.x2 === newW.x2 &&
-      oldW.y2 === newW.y2
-    ) {
-      return op;
-    }
-
-    const oldCenter: Point = {
-      x: oldW.x1 + (oldW.x2 - oldW.x1) * op.offset,
-      y: oldW.y1 + (oldW.y2 - oldW.y1) * op.offset,
-    };
-    const newLen = wallLength(newW);
-    if (newLen < 10) return op;
-
-    const proj = projectPointOnSegment(
-      oldCenter,
-      { x: newW.x1, y: newW.y1 },
-      { x: newW.x2, y: newW.y2 }
-    );
-    const marginT = Math.min(0.45, (op.width / 2 + 20) / newLen);
-    const clampedT = Math.max(marginT, Math.min(1 - marginT, proj.t));
-    return { ...op, offset: clampedT };
-  });
 }
 
 /**
