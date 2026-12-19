@@ -56,7 +56,7 @@ Return ONLY valid JSON matching:
   "pricePerUnit": 640,
   "currency": "RUB"
 }
-("materialRole": "paint" or "primer"; "surface": "walls", "ceiling", or "floor"; "consumptionPerSqM": liters/units per 1 m² per 1 layer).`;
+(Always extract the bucket/can/pack volume into "packVolume" in liters/kg/m² and total bucket price into "price"; "materialRole": "paint" or "primer"; "surface": "walls", "ceiling", or "floor"; "consumptionPerSqM": liters/units per 1 m² per 1 layer).`;
 
 export const CABINET_AI_PROMPT = `Design a detailed kitchen cabinet or modular furniture assembly for a 3D CAD Object Editor, including all structural panels ("parts") and screw/hinge/dowel drilling holes ("holes") in millimeters (mm).
 

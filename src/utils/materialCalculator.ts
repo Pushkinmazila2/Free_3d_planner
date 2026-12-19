@@ -14,11 +14,13 @@ export interface SurfaceMaterialConfig {
   primerLayers: number;
   primerConsumptionPerSqM: number; // liters per m² per layer
   primerPricePerUnit: number; // currency per liter
+  primerPackVolume?: number; // liters per bucket/can
   finishName: string;
   finishUnit: string; // e.g. 'л' or 'м²'
   finishLayers: number;
   finishConsumptionPerSqM: number; // units per m² per layer
   finishPricePerUnit: number; // currency per unit
+  finishPackVolume?: number; // units per bucket/pack
 }
 
 export type CalculatorConfig = Record<SurfaceKind, SurfaceMaterialConfig>;
@@ -163,8 +165,12 @@ export interface SurfaceCostResult {
   areaSqM: number;
   primerAmount: number; // liters
   primerCost: number;
+  primerPacks?: number;
+  primerRemainder?: number;
   finishAmount: number;
   finishCost: number;
+  finishPacks?: number;
+  finishRemainder?: number;
   totalCost: number;
 }
 
@@ -198,8 +204,26 @@ export function calculateMaterialEstimates(
       const area = cfg.enabled ? areaByKind[kind] : 0;
       const primerAmount = area * cfg.primerLayers * cfg.primerConsumptionPerSqM;
       const primerCost = primerAmount * cfg.primerPricePerUnit;
+      const primerPacks =
+        cfg.primerPackVolume && cfg.primerPackVolume > 0 && primerAmount > 0
+          ? Math.ceil(primerAmount / cfg.primerPackVolume)
+          : undefined;
+      const primerRemainder =
+        primerPacks !== undefined && cfg.primerPackVolume
+          ? Math.max(0, primerPacks * cfg.primerPackVolume - primerAmount)
+          : undefined;
+
       const finishAmount = area * cfg.finishLayers * cfg.finishConsumptionPerSqM;
       const finishCost = finishAmount * cfg.finishPricePerUnit;
+      const finishPacks =
+        cfg.finishPackVolume && cfg.finishPackVolume > 0 && finishAmount > 0
+          ? Math.ceil(finishAmount / cfg.finishPackVolume)
+          : undefined;
+      const finishRemainder =
+        finishPacks !== undefined && cfg.finishPackVolume
+          ? Math.max(0, finishPacks * cfg.finishPackVolume - finishAmount)
+          : undefined;
+
       return {
         kind,
         label: cfg.label,
@@ -207,8 +231,12 @@ export function calculateMaterialEstimates(
         areaSqM: area,
         primerAmount,
         primerCost,
+        primerPacks,
+        primerRemainder,
         finishAmount,
         finishCost,
+        finishPacks,
+        finishRemainder,
         totalCost: primerCost + finishCost,
       };
     }

@@ -416,11 +416,33 @@ export function exportCalculatorReportToPdf(data: CalculatorPdfReportData): void
       formatPrice(s.primerCost, 'RUB'),
       { size: 8, color: '#475569' }
     );
+    if (s.primerPacks !== undefined && cfg.primerPackVolume) {
+      const remTxt =
+        s.primerRemainder !== undefined && s.primerRemainder > 0.05
+          ? ` — остаток ${s.primerRemainder.toFixed(2)} л (возможно, есть меньшая тара в магазине)`
+          : ' — без остатка';
+      rowLine(
+        `      К покупке (грунтовка): ${s.primerPacks} вед./уп. по ${cfg.primerPackVolume} л${remTxt}`,
+        `${s.primerPacks} шт.`,
+        { size: 7.5, color: s.primerRemainder && s.primerRemainder > 0.05 ? '#b45309' : '#0369a1' }
+      );
+    }
     rowLine(
       `   ${cfg.finishName}: ${s.areaSqM.toFixed(2)} м² × ${cfg.finishLayers} сл. × ${cfg.finishConsumptionPerSqM} ${cfg.finishUnit}/м² = ${s.finishAmount.toFixed(2)} ${cfg.finishUnit} × ${formatPrice(cfg.finishPricePerUnit, 'RUB')}/${cfg.finishUnit}`,
       formatPrice(s.finishCost, 'RUB'),
       { size: 8, color: '#475569' }
     );
+    if (s.finishPacks !== undefined && cfg.finishPackVolume) {
+      const remTxt =
+        s.finishRemainder !== undefined && s.finishRemainder > 0.05
+          ? ` — остаток ${s.finishRemainder.toFixed(2)} ${cfg.finishUnit} (возможно, есть меньшая тара в магазине)`
+          : ' — без остатка';
+      rowLine(
+        `      К покупке (${cfg.finishName}): ${s.finishPacks} вед./уп. по ${cfg.finishPackVolume} ${cfg.finishUnit}${remTxt}`,
+        `${s.finishPacks} шт.`,
+        { size: 7.5, color: s.finishRemainder && s.finishRemainder > 0.05 ? '#b45309' : '#0369a1' }
+      );
+    }
   }
   rowLine('Итого отделка (материалы):', formatPrice(summary.totalMaterialsCost, 'RUB'), { bold: true, color: '#0369a1' });
 
@@ -556,11 +578,25 @@ export function exportCalculatorReportToPdf(data: CalculatorPdfReportData): void
           formatPrice(s.primerCost, 'RUB'),
           { size: 8, color: '#475569' }
         );
+        if (s.primerPacks !== undefined && cfg.primerPackVolume) {
+          const remTxt =
+            s.primerRemainder !== undefined && s.primerRemainder > 0.05
+              ? ` (ост. ${s.primerRemainder.toFixed(2)} л — можно меньшую тару)`
+              : '';
+          rowLine(`      Ведер/упаковок грунтовки: ${s.primerPacks} × ${cfg.primerPackVolume} л${remTxt}`, `${s.primerPacks} шт.`, { size: 7.5, color: '#b45309' });
+        }
         rowLine(
           `   ${cfg.finishName}: ${s.areaSqM.toFixed(2)} м² × ${cfg.finishLayers} сл. × ${cfg.finishConsumptionPerSqM} ${cfg.finishUnit}/м² = ${s.finishAmount.toFixed(2)} ${cfg.finishUnit}`,
           formatPrice(s.finishCost, 'RUB'),
           { size: 8, color: '#475569' }
         );
+        if (s.finishPacks !== undefined && cfg.finishPackVolume) {
+          const remTxt =
+            s.finishRemainder !== undefined && s.finishRemainder > 0.05
+              ? ` (ост. ${s.finishRemainder.toFixed(2)} ${cfg.finishUnit} — можно меньшую тару)`
+              : '';
+          rowLine(`      Ведер/упаковок (${cfg.finishName}): ${s.finishPacks} × ${cfg.finishPackVolume} ${cfg.finishUnit}${remTxt}`, `${s.finishPacks} шт.`, { size: 7.5, color: '#b45309' });
+        }
       }
       rowLine('Итого отделка по помещению:', formatPrice(roomSummary.totalMaterialsCost, 'RUB'), { bold: true, color: '#0369a1' });
 

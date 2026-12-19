@@ -1590,20 +1590,6 @@ export function App() {
                   </div>
                 )}
                 <div className="field-row">
-                  <label>Название</label>
-                  <input
-                    className="field-input"
-                    placeholder="Стена"
-                    value={selectedWall.label ?? ''}
-                    onChange={(e) =>
-                      updatePlan((p) => ({
-                        ...p,
-                        walls: p.walls.map((w) => (w.id === selectedWall.id ? { ...w, label: e.target.value } : w)),
-                      }))
-                    }
-                  />
-                </div>
-                <div className="field-row">
                   <label>Цена (₽)</label>
                   <input
                     className="field-input"
@@ -2226,20 +2212,6 @@ export function App() {
                   />
                 </div>
                 <div className="field-row">
-                  <label>Название</label>
-                  <input
-                    className="field-input"
-                    placeholder="Стена"
-                    value={selectedWall.label ?? ''}
-                    onChange={(e) =>
-                      updatePlan((p) => ({
-                        ...p,
-                        walls: p.walls.map((w) => (w.id === selectedWall.id ? { ...w, label: e.target.value } : w)),
-                      }))
-                    }
-                  />
-                </div>
-                <div className="field-row">
                   <label>Цена (₽)</label>
                   <input
                     className="field-input"
@@ -2367,20 +2339,6 @@ export function App() {
                         };
                       });
                     }}
-                  />
-                </div>
-                <div className="field-row">
-                  <label>Название</label>
-                  <input
-                    className="field-input"
-                    placeholder="Стена"
-                    value={selectedWall.label ?? ''}
-                    onChange={(e) =>
-                      updatePlan((p) => ({
-                        ...p,
-                        walls: p.walls.map((w) => (w.id === selectedWall.id ? { ...w, label: e.target.value } : w)),
-                      }))
-                    }
                   />
                 </div>
                 <div className="field-row">
@@ -3079,13 +3037,14 @@ export function App() {
                                         <input
                                           className="field-input"
                                           style={{ width: '100%', height: 22, fontSize: 11 }}
-                                          value={item.label}
+                                          placeholder={op.type === 'door' ? 'Дверь' : 'Окно'}
+                                          value={op.label ?? ''}
                                           onChange={(e) => {
                                             const v = e.target.value;
                                             updatePlan((p) => ({
                                               ...p,
-                                              furniture: p.furniture.map((f) =>
-                                                f.id === item.id ? { ...f, label: v } : f
+                                              openings: p.openings.map((o) =>
+                                                o.id === op.id ? { ...o, label: v } : o
                                               ),
                                             }));
                                           }}
@@ -3557,6 +3516,7 @@ export function App() {
                                   primerLayers: m.recommendedLayers ?? cfg.primerLayers,
                                   primerConsumptionPerSqM: m.consumptionPerSqM ?? cfg.primerConsumptionPerSqM,
                                   primerPricePerUnit: m.pricePerUnit ?? cfg.primerPricePerUnit,
+                                  primerPackVolume: m.packVolume ?? cfg.primerPackVolume,
                                 });
                               } else {
                                 updateSurface({
@@ -3565,6 +3525,7 @@ export function App() {
                                   finishLayers: m.recommendedLayers ?? cfg.finishLayers,
                                   finishConsumptionPerSqM: m.consumptionPerSqM ?? cfg.finishConsumptionPerSqM,
                                   finishPricePerUnit: m.pricePerUnit ?? cfg.finishPricePerUnit,
+                                  finishPackVolume: m.packVolume ?? cfg.finishPackVolume,
                                 });
                               }
                             }}
@@ -3572,13 +3533,13 @@ export function App() {
                             <option value="">— Выбрать добавленную краску / грунтовку —</option>
                             {customMaterials.map((m, mIdx) => (
                               <option key={`${m.label}_${mIdx}`} value={mIdx}>
-                                {m.materialRole === 'primer' ? 'Грунтовка' : 'Краска'}: {m.label} ({m.consumptionPerSqM} {m.unit || 'л'}/м², {m.pricePerUnit ?? 0} ₽/{m.unit || 'л'})
+                                {m.materialRole === 'primer' ? 'Грунтовка' : 'Краска'}: {m.label} ({m.consumptionPerSqM} {m.unit || 'л'}/м², {m.packVolume ? `тара ${m.packVolume} ${m.unit || 'л'}, ` : ''}{m.pricePerUnit ?? 0} ₽/{m.unit || 'л'})
                               </option>
                             ))}
                           </select>
                         </div>
                       )}
-                      <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 1fr 1fr 1fr 1.1fr', gap: 8, alignItems: 'center', fontSize: 11 }}>
+                      <div style={{ display: 'grid', gridTemplateColumns: '1.1fr 0.7fr 0.9fr 0.9fr 0.8fr 1.1fr', gap: 6, alignItems: 'center', fontSize: 11 }}>
                         <span style={{ color: 'var(--text-secondary)', fontWeight: 600 }}>Грунтовка</span>
                         <label style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
                           <span style={{ color: 'var(--text-muted)' }}>Слоёв</span>
@@ -3616,9 +3577,33 @@ export function App() {
                             onChange={(e) => updateSurface({ primerPricePerUnit: Math.max(0, Number(e.target.value) || 0) })}
                           />
                         </label>
+                        <label style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                          <span style={{ color: 'var(--text-muted)' }}>Тара (л)</span>
+                          <input
+                            className="field-input"
+                            style={{ width: '100%', height: 26 }}
+                            type="number"
+                            min={0}
+                            step={0.5}
+                            placeholder="—"
+                            value={cfg.primerPackVolume ?? ''}
+                            onChange={(e) => {
+                              const v = e.target.value === '' ? undefined : Math.max(0.1, Number(e.target.value) || 1);
+                              updateSurface({ primerPackVolume: v });
+                            }}
+                          />
+                        </label>
                         <div style={{ textAlign: 'right' }}>
                           <div className="mono">{res.primerAmount.toFixed(1)} л</div>
                           <div className="mono" style={{ color: 'var(--text-secondary)' }}>{formatPrice(res.primerCost, 'RUB')}</div>
+                          {res.primerPacks !== undefined && (
+                            <div style={{ fontSize: 10, color: res.primerRemainder && res.primerRemainder > 0.05 ? '#fbbf24' : 'var(--accent)' }}>
+                              {res.primerPacks} вед. × {cfg.primerPackVolume} л
+                              {res.primerRemainder !== undefined && res.primerRemainder > 0.05
+                                ? ` (ост. ${res.primerRemainder.toFixed(1)} л)`
+                                : ''}
+                            </div>
+                          )}
                         </div>
 
                         <span style={{ color: 'var(--text-secondary)', fontWeight: 600 }}>{cfg.finishName}</span>
@@ -3658,9 +3643,33 @@ export function App() {
                             onChange={(e) => updateSurface({ finishPricePerUnit: Math.max(0, Number(e.target.value) || 0) })}
                           />
                         </label>
+                        <label style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                          <span style={{ color: 'var(--text-muted)' }}>Тара ({cfg.finishUnit})</span>
+                          <input
+                            className="field-input"
+                            style={{ width: '100%', height: 26 }}
+                            type="number"
+                            min={0}
+                            step={0.5}
+                            placeholder="—"
+                            value={cfg.finishPackVolume ?? ''}
+                            onChange={(e) => {
+                              const v = e.target.value === '' ? undefined : Math.max(0.1, Number(e.target.value) || 1);
+                              updateSurface({ finishPackVolume: v });
+                            }}
+                          />
+                        </label>
                         <div style={{ textAlign: 'right' }}>
                           <div className="mono">{res.finishAmount.toFixed(1)} {cfg.finishUnit}</div>
                           <div className="mono" style={{ color: 'var(--text-secondary)' }}>{formatPrice(res.finishCost, 'RUB')}</div>
+                          {res.finishPacks !== undefined && (
+                            <div style={{ fontSize: 10, color: res.finishRemainder && res.finishRemainder > 0.05 ? '#fbbf24' : 'var(--accent)' }}>
+                              {res.finishPacks} уп. × {cfg.finishPackVolume} {cfg.finishUnit}
+                              {res.finishRemainder !== undefined && res.finishRemainder > 0.05
+                                ? ` (ост. ${res.finishRemainder.toFixed(1)} ${cfg.finishUnit})`
+                                : ''}
+                            </div>
+                          )}
                         </div>
                       </div>
                       </>
