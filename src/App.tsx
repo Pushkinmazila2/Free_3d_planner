@@ -29,6 +29,8 @@ import {
   X,
 } from 'lucide-react';
 import {
+  DEFAULT_EXPORT_OPTIONS,
+  ExportOptions,
   FloorPlanState,
   LayerVisibility,
   Point,
@@ -50,6 +52,7 @@ import {
   formatArea,
   formatLength,
   getRoomContents,
+  recomputeOpeningsForUpdatedWalls,
   wallAngleDeg,
   wallLength,
 } from './utils/geometry';
@@ -119,6 +122,7 @@ export function App() {
   const [layers, setLayers] = useState<LayerVisibility>({
     grid: true,
     dimensions: true,
+    autoDimensions: true,
     furniture: true,
     labels: true,
     underlay: true,
@@ -127,6 +131,8 @@ export function App() {
 
   const [importOpen, setImportOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
+  const [exportModalFormat, setExportModalFormat] = useState<'svg' | 'dxf' | 'png_light' | 'png_blueprint' | 'pdf' | null>(null);
+  const [exportOptions, setExportOptions] = useState<ExportOptions>(DEFAULT_EXPORT_OPTIONS);
   const [expandedRoomIdx, setExpandedRoomIdx] = useState<number | null>(0);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
 
@@ -320,31 +326,31 @@ export function App() {
   // Export handlers
   const safeBaseName = (plan.name || 'plan').replace(/[^\wа-яА-ЯёЁ-]+/g, '_');
 
-  const handleExportSvg = () => {
+  const openExportModal = (fmt: 'svg' | 'dxf' | 'png_light' | 'png_blueprint' | 'pdf') => {
     setExportOpen(false);
-    const svg = exportToSvg(plan);
-    downloadBlob(new Blob([svg], { type: 'image/svg+xml;charset=utf-8' }), `${safeBaseName}.svg`);
-    notify('Экспортировано в SVG');
+    setExportModalFormat(fmt);
   };
 
-  const handleExportDxf = () => {
-    setExportOpen(false);
-    const dxf = exportToDxf(plan);
-    downloadBlob(new Blob([dxf], { type: 'application/dxf;charset=utf-8' }), `${safeBaseName}.dxf`);
-    notify('Экспортировано в AutoCAD DXF');
-  };
-
-  const handleExportPng = async (theme: 'light' | 'blueprint') => {
-    setExportOpen(false);
-    const blob = await exportToPng(plan, rooms, layers, theme);
-    downloadBlob(blob, `${safeBaseName}.png`);
-    notify('Экспортировано в PNG');
-  };
-
-  const handleExportPdf = () => {
-    setExportOpen(false);
-    exportToPdf(plan, rooms);
-    notify('Экспортировано в векторный PDF (A3)');
+  const runConfirmedExport = async () => {
+    const fmt = exportModalFormat;
+    if (!fmt) return;
+    setExportModalFormat(null);
+    if (fmt === 'svg') {
+      const svg = exportToSvg(plan, exportOptions, rooms);
+      downloadBlob(new Blob([svg], { type: 'image/svg+xml;charset=utf-8' }), `${safeBaseName}.svg`);
+      notify('Экспортировано в SVG');
+    } else if (fmt === 'dxf') {
+      const dxf = exportToDxf(plan, exportOptions);
+      downloadBlob(new Blob([dxf], { type: 'application/dxf;charset=utf-8' }), `${safeBaseName}.dxf`);
+      notify('Экспортировано в AutoCAD DXF');
+    } else if (fmt === 'png_light' || fmt === 'png_blueprint') {
+      const blob = await exportToPng(plan, rooms, exportOptions, fmt === 'png_light' ? 'light' : 'blueprint');
+      downloadBlob(blob, `${safeBaseName}.png`);
+      notify('Экспортировано в PNG');
+    } else if (fmt === 'pdf') {
+      exportToPdf(plan, rooms, exportOptions);
+      notify('Экспортировано в векторный PDF (A3)');
+    }
   };
 
   const handleExportJson = () => {
@@ -582,23 +588,23 @@ export function App() {
             </button>
             {exportOpen && (
               <div className="dropdown-menu">
-                <button className="dropdown-item" onClick={handleExportSvg}>
+                <button className="dropdown-item" onClick={() => openExportModal('svg')}>
                   <span>Векторная графика</span>
                   <span className="ext">SVG</span>
                 </button>
-                <button className="dropdown-item" onClick={handleExportDxf}>
+                <button className="dropdown-item" onClick={() => openExportModal('dxf')}>
                   <span>AutoCAD чертёж</span>
                   <span className="ext">CAD / DXF</span>
                 </button>
-                <button className="dropdown-item" onClick={() => handleExportPng('light')}>
+                <button className="dropdown-item" onClick={() => openExportModal('png_light')}>
                   <span>Изображение (белый фон)</span>
                   <span className="ext">PNG</span>
                 </button>
-                <button className="dropdown-item" onClick={() => handleExportPng('blueprint')}>
+                <button className="dropdown-item" onClick={() => openExportModal('png_blueprint')}>
                   <span>Чертёж (тёмный фон)</span>
                   <span className="ext">PNG</span>
                 </button>
-                <button className="dropdown-item" onClick={handleExportPdf}>
+                <button className="dropdown-item" onClick={() => openExportModal('pdf')}>
                   <span>Векторный лист A3</span>
                   <span className="ext">PDF</span>
                 </button>
@@ -805,9 +811,8 @@ export function App() {
                     onChange={(e) => {
                       const newLen = Math.max(100, Number(e.target.value) || 1000);
                       const rad = (wallAngleDeg(selectedWall) * Math.PI) / 180;
-                      updatePlan((p) => ({
-                        ...p,
-                        walls: p.walls.map((w) =>
+                      updatePlan((p) => {
+                        const nextWalls = p.walls.map((w) =>
                           w.id === selectedWall.id
                             ? {
                                 ...w,
@@ -815,8 +820,13 @@ export function App() {
                                 y2: Math.round(w.y1 + Math.sin(rad) * newLen),
                               }
                             : w
-                        ),
-                      }));
+                        );
+                        return {
+                          ...p,
+                          walls: nextWalls,
+                          openings: recomputeOpeningsForUpdatedWalls(p.walls, nextWalls, p.openings),
+                        };
+                      });
                     }}
                   />
                 </div>
@@ -832,9 +842,8 @@ export function App() {
                       if (!Number.isFinite(deg)) return;
                       const rad = (deg * Math.PI) / 180;
                       const len = wallLength(selectedWall);
-                      updatePlan((p) => ({
-                        ...p,
-                        walls: p.walls.map((w) =>
+                      updatePlan((p) => {
+                        const nextWalls = p.walls.map((w) =>
                           w.id === selectedWall.id
                             ? {
                                 ...w,
@@ -842,8 +851,13 @@ export function App() {
                                 y2: Math.round(w.y1 + Math.sin(rad) * len),
                               }
                             : w
-                        ),
-                      }));
+                        );
+                        return {
+                          ...p,
+                          walls: nextWalls,
+                          openings: recomputeOpeningsForUpdatedWalls(p.walls, nextWalls, p.openings),
+                        };
+                      });
                     }}
                   />
                 </div>
@@ -1004,6 +1018,68 @@ export function App() {
                   />
                 </div>
                 <div className="field-row">
+                  <label>Высота (мм)</label>
+                  <input
+                    className="field-input"
+                    type="number"
+                    step={50}
+                    min={50}
+                    value={selectedFurniture.height}
+                    onChange={(e) => {
+                      const val = Math.max(50, Number(e.target.value) || 750);
+                      updatePlan((p) => ({
+                        ...p,
+                        furniture: p.furniture.map((f) =>
+                          f.id === selectedFurniture.id ? { ...f, height: val } : f
+                        ),
+                      }));
+                    }}
+                  />
+                </div>
+                <div className="field-row">
+                  <label>Цвет</label>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                    {['#64748b', '#a8a29e', '#92400e', '#1e40af', '#065f46', '#9f1239'].map((hex) => (
+                      <button
+                        key={hex}
+                        type="button"
+                        onClick={() =>
+                          updatePlan((p) => ({
+                            ...p,
+                            furniture: p.furniture.map((f) =>
+                              f.id === selectedFurniture.id ? { ...f, color: hex } : f
+                            ),
+                          }))
+                        }
+                        style={{
+                          width: 14,
+                          height: 14,
+                          borderRadius: 3,
+                          background: hex,
+                          border: selectedFurniture.color === hex ? '2px solid #38bdf8' : '1px solid var(--border-strong)',
+                          cursor: 'pointer',
+                          padding: 0,
+                        }}
+                        title={hex}
+                      />
+                    ))}
+                    <input
+                      type="color"
+                      value={selectedFurniture.color || '#64748b'}
+                      onChange={(e) => {
+                        const hex = e.target.value;
+                        updatePlan((p) => ({
+                          ...p,
+                          furniture: p.furniture.map((f) =>
+                            f.id === selectedFurniture.id ? { ...f, color: hex } : f
+                          ),
+                        }));
+                      }}
+                      style={{ width: 22, height: 22, border: 'none', background: 'transparent', cursor: 'pointer', padding: 0 }}
+                    />
+                  </div>
+                </div>
+                <div className="field-row">
                   <label>Поворот (°)</label>
                   <input
                     className="field-input"
@@ -1122,6 +1198,7 @@ export function App() {
                 ['grid', 'Координатная сетка'],
                 ['rooms', 'Заливка и площади'],
                 ['dimensions', 'Размерные линии'],
+                ['autoDimensions', 'Авто-размеры между объектами'],
                 ['furniture', 'Мебель и сантехника'],
                 ['labels', 'Подписи помещений'],
                 ['underlay', 'Подложка для обводки'],
@@ -1404,6 +1481,92 @@ export function App() {
               </button>
               <button className="btn btn-accent" onClick={handleAddCustomObjects}>
                 <Plus size={14} /> Добавить объект в библиотеку
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Export Options Modal */}
+      {exportModalFormat && (
+        <div className="modal-backdrop" onClick={() => setExportModalFormat(null)}>
+          <div className="modal-card" style={{ width: 460 }} onClick={(e) => e.stopPropagation()}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <div className="modal-title">Настройка экспорта</div>
+              <button className="btn btn-icon" onClick={() => setExportModalFormat(null)}>
+                <X size={14} />
+              </button>
+            </div>
+
+            <div className="field-row">
+              <label>Формат</label>
+              <select
+                className="select-ctrl"
+                value={exportModalFormat}
+                onChange={(e) => setExportModalFormat(e.target.value as typeof exportModalFormat)}
+              >
+                <option value="svg">SVG (векторный чертёж)</option>
+                <option value="dxf">CAD / DXF (AutoCAD)</option>
+                <option value="png_light">PNG (белый фон)</option>
+                <option value="png_blueprint">PNG (тёмный чертёж)</option>
+                <option value="pdf">PDF (векторный лист A3)</option>
+              </select>
+            </div>
+
+            <div style={{ fontSize: 11, fontWeight: 700, textTransform: 'uppercase', color: 'var(--text-secondary)', marginTop: 4 }}>
+              Элементы чертежа (снимите галку, чтобы скрыть)
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
+              {(
+                [
+                  ['showWalls', 'Стены'],
+                  ['showOpenings', 'Двери и окна'],
+                  ['showFurniture', 'Мебель и техника'],
+                  ['showLabels', 'Подписи помещений'],
+                  ['showRooms', 'Площади помещений'],
+                  ['showGrid', 'Сетка (для PNG)'],
+                ] as Array<[keyof ExportOptions, string]>
+              ).map(([key, label]) => (
+                <label key={key} className="layer-toggle" style={{ padding: '3px 6px', background: 'var(--bg-panel-elevated)', borderRadius: 5 }}>
+                  <span>{label}</span>
+                  <input
+                    type="checkbox"
+                    checked={exportOptions[key]}
+                    onChange={(e) => setExportOptions((prev) => ({ ...prev, [key]: e.target.checked }))}
+                  />
+                </label>
+              ))}
+            </div>
+
+            <div style={{ fontSize: 11, fontWeight: 700, textTransform: 'uppercase', color: 'var(--text-secondary)', marginTop: 4 }}>
+              Какие размеры показывать
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+              {(
+                [
+                  ['showManualDimensions', 'Ручные размерные линии'],
+                  ['showWallLengths', 'Длины всех стен'],
+                  ['showOpeningDistances', 'Размеры от дверей и окон до соседних стен'],
+                  ['showFurnitureClearances', 'Размеры от мебели до ближайших стен'],
+                ] as Array<[keyof ExportOptions, string]>
+              ).map(([key, label]) => (
+                <label key={key} className="layer-toggle" style={{ padding: '4px 8px', background: 'var(--bg-panel-elevated)', borderRadius: 5 }}>
+                  <span>{label}</span>
+                  <input
+                    type="checkbox"
+                    checked={exportOptions[key]}
+                    onChange={(e) => setExportOptions((prev) => ({ ...prev, [key]: e.target.checked }))}
+                  />
+                </label>
+              ))}
+            </div>
+
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 4 }}>
+              <button className="btn" onClick={() => setExportModalFormat(null)}>
+                Отмена
+              </button>
+              <button className="btn btn-accent" onClick={runConfirmedExport}>
+                <Download size={14} /> Экспортировать
               </button>
             </div>
           </div>

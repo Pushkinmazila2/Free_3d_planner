@@ -493,6 +493,49 @@ export function computeNearestClearances(
   return rays;
 }
 
+/**
+ * Keep doors and windows at their exact physical world position and width
+ * when one or more walls are resized or reshaped.
+ */
+export function recomputeOpeningsForUpdatedWalls(
+  prevWalls: Wall[],
+  nextWalls: Wall[],
+  openings: Opening[]
+): Opening[] {
+  const prevMap = new Map(prevWalls.map((w) => [w.id, w]));
+  const nextMap = new Map(nextWalls.map((w) => [w.id, w]));
+
+  return openings.map((op) => {
+    const oldW = prevMap.get(op.wallId);
+    const newW = nextMap.get(op.wallId);
+    if (!oldW || !newW) return op;
+    if (
+      oldW.x1 === newW.x1 &&
+      oldW.y1 === newW.y1 &&
+      oldW.x2 === newW.x2 &&
+      oldW.y2 === newW.y2
+    ) {
+      return op;
+    }
+
+    const oldCenter: Point = {
+      x: oldW.x1 + (oldW.x2 - oldW.x1) * op.offset,
+      y: oldW.y1 + (oldW.y2 - oldW.y1) * op.offset,
+    };
+    const newLen = wallLength(newW);
+    if (newLen < 10) return op;
+
+    const proj = projectPointOnSegment(
+      oldCenter,
+      { x: newW.x1, y: newW.y1 },
+      { x: newW.x2, y: newW.y2 }
+    );
+    const marginT = Math.min(0.45, (op.width / 2 + 20) / newLen);
+    const clampedT = Math.max(marginT, Math.min(1 - marginT, proj.t));
+    return { ...op, offset: clampedT };
+  });
+}
+
 export function getRoomContents(
   room: DetectedRoom,
   furniture: FurnitureItem[],
@@ -501,4 +544,246 @@ export function getRoomContents(
   const lbl = labels.find((l) => pointInPolygon({ x: l.x, y: l.y }, room.points));
   const items = furniture.filter((f) => pointInPolygon({ x: f.x, y: f.y }, room.points));
   return { name: lbl?.text, items };
+}
+
+/**
+ * Compute straight-line distances from an opening's edges to the start and end
+ * of its host wall (i.e. adjacent corner walls), offset slightly outward for readability.
+ */
+export function computeOpeningWallDistances(opening: Opening, wall: Wall): ClearanceRay[] {
+  const len = wallLength(wall);
+  if (len < 10) return [];
+  const g = getOpeningWorldGeometry(opening, wall);
+  const centerDist = opening.offset * len;
+  const halfW = opening.width / 2;
+  const leftDist = Math.max(0, Math.round(centerDist - halfW));
+  const rightDist = Math.max(0, Math.round(len - (centerDist + halfW)));
+
+  const offsetMag = wall.thickness / 2 + 190;
+  const ox = g.nx * offsetMag;
+  const oy = g.ny * offsetMag;
+
+  const rays: ClearanceRay[] = [];
+  if (leftDist > 10) {
+    rays.push({
+      from: { x: wall.x1 + ox, y: wall.y1 + oy },
+      to: { x: g.p1.x + ox, y: g.p1.y + oy },
+      distanceMm: leftDist,
+    });
+  }
+  if (rightDist > 10) {
+    rays.push({
+      from: { x: g.p2.x + ox, y: g.p2.y + oy },
+      to: { x: wall.x2 + ox, y: wall.y2 + oy },
+      distanceMm: rightDist,
+    });
+  }
+  return rays;
+}
+
+/**
+ * Keep doors and windows at their exact physical world position and width
+ * when one or more walls are resized or reshaped.
+ */
+export function recomputeOpeningsForUpdatedWalls(
+  prevWalls: Wall[],
+  nextWalls: Wall[],
+  openings: Opening[]
+): Opening[] {
+  const prevMap = new Map(prevWalls.map((w) => [w.id, w]));
+  const nextMap = new Map(nextWalls.map((w) => [w.id, w]));
+
+  return openings.map((op) => {
+    const oldW = prevMap.get(op.wallId);
+    const newW = nextMap.get(op.wallId);
+    if (!oldW || !newW) return op;
+    if (
+      oldW.x1 === newW.x1 &&
+      oldW.y1 === newW.y1 &&
+      oldW.x2 === newW.x2 &&
+      oldW.y2 === newW.y2
+    ) {
+      return op;
+    }
+
+    const oldCenter: Point = {
+      x: oldW.x1 + (oldW.x2 - oldW.x1) * op.offset,
+      y: oldW.y1 + (oldW.y2 - oldW.y1) * op.offset,
+    };
+    const newLen = wallLength(newW);
+    if (newLen < 10) return op;
+
+    const proj = projectPointOnSegment(
+      oldCenter,
+      { x: newW.x1, y: newW.y1 },
+      { x: newW.x2, y: newW.y2 }
+    );
+    const marginT = Math.min(0.45, (op.width / 2 + 20) / newLen);
+    const clampedT = Math.max(marginT, Math.min(1 - marginT, proj.t));
+    return { ...op, offset: clampedT };
+  });
+}
+
+/**
+ * Collect automatic clearance/wall-length rays for export based on ExportOptions.
+ */
+export function collectAutoDimensionRays(
+  walls: Wall[],
+  openings: Opening[],
+  furniture: FurnitureItem[],
+  opts: {
+    showWallLengths: boolean;
+    showFurnitureClearances: boolean;
+    showOpeningDistances: boolean;
+  }
+): ClearanceRay[] {
+  const rays: ClearanceRay[] = [];
+
+  if (opts.showWallLengths) {
+    for (const w of walls) {
+      const len = wallLength(w);
+      if (len < 50) continue;
+      const nx = (-(w.y2 - w.y1) / len) * (w.thickness / 2 + 240);
+      const ny = ((w.x2 - w.x1) / len) * (w.thickness / 2 + 240);
+      rays.push({
+        from: { x: w.x1 + nx, y: w.y1 + ny },
+        to: { x: w.x2 + nx, y: w.y2 + ny },
+        distanceMm: Math.round(len),
+      });
+    }
+  }
+
+  if (opts.showOpeningDistances) {
+    for (const op of openings) {
+      const w = walls.find((x) => x.id === op.wallId);
+      if (w) {
+        rays.push(...computeOpeningWallDistances(op, w));
+      }
+    }
+  }
+
+  if (opts.showFurnitureClearances) {
+    for (const f of furniture) {
+      rays.push(...computeNearestClearances(getFurnitureAabb(f), walls, furniture, f.id));
+    }
+  }
+
+  return rays;
+}
+
+/**
+ * Keep doors and windows at their exact physical world position and width
+ * when one or more walls are resized or reshaped.
+ */
+export function recomputeOpeningsForUpdatedWalls(
+  prevWalls: Wall[],
+  nextWalls: Wall[],
+  openings: Opening[]
+): Opening[] {
+  const prevMap = new Map(prevWalls.map((w) => [w.id, w]));
+  const nextMap = new Map(nextWalls.map((w) => [w.id, w]));
+
+  return openings.map((op) => {
+    const oldW = prevMap.get(op.wallId);
+    const newW = nextMap.get(op.wallId);
+    if (!oldW || !newW) return op;
+    if (
+      oldW.x1 === newW.x1 &&
+      oldW.y1 === newW.y1 &&
+      oldW.x2 === newW.x2 &&
+      oldW.y2 === newW.y2
+    ) {
+      return op;
+    }
+
+    const oldCenter: Point = {
+      x: oldW.x1 + (oldW.x2 - oldW.x1) * op.offset,
+      y: oldW.y1 + (oldW.y2 - oldW.y1) * op.offset,
+    };
+    const newLen = wallLength(newW);
+    if (newLen < 10) return op;
+
+    const proj = projectPointOnSegment(
+      oldCenter,
+      { x: newW.x1, y: newW.y1 },
+      { x: newW.x2, y: newW.y2 }
+    );
+    const marginT = Math.min(0.45, (op.width / 2 + 20) / newLen);
+    const clampedT = Math.max(marginT, Math.min(1 - marginT, proj.t));
+    return { ...op, offset: clampedT };
+  });
+}
+
+/**
+ * Compute automatic straight-line dimension rays between all furniture objects
+ * and nearest walls, deduplicating overlapping opposing rays.
+ */
+export function computeAllObjectClearances(
+  walls: Wall[],
+  furniture: FurnitureItem[]
+): ClearanceRay[] {
+  const rays: ClearanceRay[] = [];
+  const seen = new Set<string>();
+
+  for (const f of furniture) {
+    const fRays = computeNearestClearances(getFurnitureAabb(f), walls, furniture, f.id);
+    for (const r of fRays) {
+      // Only show practical clearances up to 3.5m so canvas stays clean
+      if (r.distanceMm > 3500) continue;
+      const ax = Math.round(r.from.x / 20);
+      const ay = Math.round(r.from.y / 20);
+      const bx = Math.round(r.to.x / 20);
+      const by = Math.round(r.to.y / 20);
+      const k1 = `${ax},${ay}-${bx},${by}`;
+      const k2 = `${bx},${by}-${ax},${ay}`;
+      if (seen.has(k1) || seen.has(k2)) continue;
+      seen.add(k1);
+      rays.push(r);
+    }
+  }
+
+  return rays;
+}
+
+/**
+ * Keep doors and windows at their exact physical world position and width
+ * when one or more walls are resized or reshaped.
+ */
+export function recomputeOpeningsForUpdatedWalls(
+  prevWalls: Wall[],
+  nextWalls: Wall[],
+  openings: Opening[]
+): Opening[] {
+  const prevMap = new Map(prevWalls.map((w) => [w.id, w]));
+  const nextMap = new Map(nextWalls.map((w) => [w.id, w]));
+
+  return openings.map((op) => {
+    const oldW = prevMap.get(op.wallId);
+    const newW = nextMap.get(op.wallId);
+    if (!oldW || !newW) return op;
+    if (
+      oldW.x1 === newW.x1 &&
+      oldW.y1 === newW.y1 &&
+      oldW.x2 === newW.x2 &&
+      oldW.y2 === newW.y2
+    ) {
+      return op;
+    }
+
+    const oldCenter: Point = {
+      x: oldW.x1 + (oldW.x2 - oldW.x1) * op.offset,
+      y: oldW.y1 + (oldW.y2 - oldW.y1) * op.offset,
+    };
+    const newLen = wallLength(newW);
+    if (newLen < 10) return op;
+
+    const proj = projectPointOnSegment(
+      oldCenter,
+      { x: newW.x1, y: newW.y1 },
+      { x: newW.x2, y: newW.y2 }
+    );
+    const marginT = Math.min(0.45, (op.width / 2 + 20) / newLen);
+    const clampedT = Math.max(marginT, Math.min(1 - marginT, proj.t));
+    return { ...op, offset: clampedT };
+  });
 }

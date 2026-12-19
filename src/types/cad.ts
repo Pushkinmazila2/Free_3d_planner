@@ -120,6 +120,7 @@ export interface UnderlayImage {
 export interface LayerVisibility {
   grid: boolean;
   dimensions: boolean;
+  autoDimensions: boolean;
   furniture: boolean;
   labels: boolean;
   underlay: boolean;
@@ -154,3 +155,29 @@ export type SelectionItem =
   | { kind: 'label'; id: string };
 
 export type SelectionTarget = SelectionItem | null;
+
+export interface ExportOptions {
+  showWalls: boolean;
+  showOpenings: boolean;
+  showFurniture: boolean;
+  showLabels: boolean;
+  showRooms: boolean;
+  showGrid: boolean;
+  showManualDimensions: boolean;
+  showWallLengths: boolean;
+  showFurnitureClearances: boolean;
+  showOpeningDistances: boolean;
+}
+
+export const DEFAULT_EXPORT_OPTIONS: ExportOptions = {
+  showWalls: true,
+  showOpenings: true,
+  showFurniture: true,
+  showLabels: true,
+  showRooms: true,
+  showGrid: false,
+  showManualDimensions: true,
+  showWallLengths: true,
+  showFurnitureClearances: false,
+  showOpeningDistances: true,
+};

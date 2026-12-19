@@ -30,6 +30,7 @@ export interface RenderOptions {
   hovered?: SelectionTarget;
   marqueeBox?: { start: Point; end: Point } | null;
   clearanceRays?: ClearanceRay[];
+  autoClearanceRays?: ClearanceRay[];
   theme: 'blueprint' | 'light';
   underlayImgElement?: HTMLImageElement | null;
   draftWallStart?: Point | null;
@@ -128,8 +129,52 @@ function drawFurnitureSymbol(
     ctx.lineTo(hw, -hd + pillowH + 180);
     ctx.stroke();
   } else if (f.symbol === 'sofa') {
-    // Backrest & armrests
-    ctx.strokeRect(-hw + 120, -hd + 140, f.width - 240, f.depth - 140);
+    // Backrest, armrests, and 3 seat cushions
+    const armW = Math.min(160, f.width * 0.12);
+    const backD = Math.min(180, f.depth * 0.24);
+    ctx.strokeRect(-hw + armW, -hd + backD, f.width - armW * 2, f.depth - backD);
+    const seatW = (f.width - armW * 2) / 3;
+    ctx.beginPath();
+    ctx.moveTo(-hw + armW + seatW, -hd + backD);
+    ctx.lineTo(-hw + armW + seatW, hd);
+    ctx.moveTo(-hw + armW + seatW * 2, -hd + backD);
+    ctx.lineTo(-hw + armW + seatW * 2, hd);
+    ctx.stroke();
+  } else if (f.symbol === 'armchair') {
+    const armW = Math.min(140, f.width * 0.18);
+    const backD = Math.min(160, f.depth * 0.24);
+    ctx.strokeRect(-hw + armW, -hd + backD, f.width - armW * 2, f.depth - backD);
+  } else if (f.symbol === 'chair') {
+    ctx.strokeRect(-hw + 40, -hd + 30, f.width - 80, Math.min(90, f.depth * 0.22));
+  } else if (f.symbol === 'desk') {
+    // Monitor & keyboard outline
+    ctx.strokeRect(-hw * 0.35, -hd + 70, f.width * 0.35, 50);
+    ctx.strokeRect(-hw * 0.28, -hd + 180, f.width * 0.28, 120);
+  } else if (f.symbol === 'table_rect') {
+    ctx.strokeRect(-hw + 50, -hd + 50, f.width - 100, f.depth - 100);
+  } else if (f.symbol === 'table_round') {
+    ctx.beginPath();
+    ctx.ellipse(0, 0, Math.max(40, hw - 50), Math.max(40, hd - 50), 0, 0, Math.PI * 2);
+    ctx.stroke();
+  } else if (f.symbol === 'wardrobe') {
+    ctx.beginPath();
+    ctx.moveTo(0, -hd);
+    ctx.lineTo(0, hd);
+    ctx.moveTo(-hw, 0);
+    ctx.lineTo(hw, 0);
+    ctx.stroke();
+  } else if (f.symbol === 'fridge') {
+    ctx.beginPath();
+    ctx.moveTo(-hw, hd - 50);
+    ctx.lineTo(hw, hd - 50);
+    ctx.moveTo(hw - 120, hd - 90);
+    ctx.lineTo(hw - 40, hd - 90);
+    ctx.stroke();
+  } else if (f.symbol === 'washer') {
+    ctx.strokeRect(-hw + 40, -hd + 40, f.width - 80, 90);
+    ctx.beginPath();
+    ctx.arc(0, 40, Math.min(hw, hd) * 0.45, 0, Math.PI * 2);
+    ctx.stroke();
   } else if (f.symbol === 'stove') {
     const r = Math.min(f.width, f.depth) * 0.16;
     for (const sx of [-hw * 0.45, hw * 0.45]) {
@@ -186,6 +231,7 @@ export function renderFloorPlan2D(opts: RenderOptions) {
     hovered,
     marqueeBox,
     clearanceRays,
+    autoClearanceRays,
     theme,
     underlayImgElement,
     draftWallStart,
@@ -593,12 +639,19 @@ export function renderFloorPlan2D(opts: RenderOptions) {
     ctx.strokeRect(p.x - r, p.y - r, r * 2, r * 2);
   }
 
-  // 11. Nearest clearance rays (straight-line distance to nearest walls/objects)
-  if (clearanceRays && clearanceRays.length > 0) {
+  // 11. Automatic & Active clearance rays (straight-line distance between objects and walls)
+  const drawRayList = (
+    rays: ClearanceRay[] | undefined,
+    lineColor: string,
+    textColor: string,
+    alpha: number
+  ) => {
+    if (!rays || rays.length === 0) return;
     ctx.save();
-    for (const ray of clearanceRays) {
-      ctx.strokeStyle = '#f59e0b';
-      ctx.lineWidth = 1.5 / zoom;
+    ctx.globalAlpha = alpha;
+    for (const ray of rays) {
+      ctx.strokeStyle = lineColor;
+      ctx.lineWidth = 1.3 / zoom;
       ctx.setLineDash([5 / zoom, 4 / zoom]);
       ctx.beginPath();
       ctx.moveTo(ray.from.x, ray.from.y);
@@ -606,29 +659,30 @@ export function renderFloorPlan2D(opts: RenderOptions) {
       ctx.stroke();
       ctx.setLineDash([]);
 
-      // Endpoint ticks
-      ctx.fillStyle = '#f59e0b';
+      ctx.fillStyle = lineColor;
       ctx.beginPath();
-      ctx.arc(ray.to.x, ray.to.y, 3.5 / zoom, 0, Math.PI * 2);
+      ctx.arc(ray.to.x, ray.to.y, 3 / zoom, 0, Math.PI * 2);
       ctx.fill();
 
-      // Label pill
       const mx = (ray.from.x + ray.to.x) / 2;
       const my = (ray.from.y + ray.to.y) / 2;
       const txt = formatLength(ray.distanceMm, plan.units);
-      ctx.font = `600 ${Math.round(11 / zoom)}px Inter, sans-serif`;
+      ctx.font = `600 ${Math.round(10.5 / zoom)}px Inter, sans-serif`;
       const tw = ctx.measureText(txt).width;
       const pad = 4 / zoom;
-      const bh = 16 / zoom;
-      ctx.fillStyle = 'rgba(15, 23, 42, 0.9)';
+      const bh = 15 / zoom;
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.88)';
       ctx.fillRect(mx - tw / 2 - pad, my - bh / 2, tw + pad * 2, bh);
-      ctx.fillStyle = '#fbbf24';
+      ctx.fillStyle = textColor;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(txt, mx, my);
     }
     ctx.restore();
-  }
+  };
+
+  drawRayList(autoClearanceRays, '#38bdf8', '#7dd3fc', 0.72);
+  drawRayList(clearanceRays, '#f59e0b', '#fbbf24', 1);
 
   // 12. Selection & Hover highlights + interactive handles
   const drawSelectionHandles = (target: SelectionTarget, isHover: boolean) => {

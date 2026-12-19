@@ -212,6 +212,23 @@ export const Preview3D: React.FC<Preview3DProps> = ({ plan, rooms }) => {
     }
 
     // Furniture
+    const addBox = (
+      parent: THREE.Group,
+      w: number,
+      h: number,
+      d: number,
+      x: number,
+      yCenter: number,
+      z: number,
+      mat: THREE.Material
+    ) => {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+      m.position.set(x, yCenter, z);
+      m.castShadow = true;
+      m.receiveShadow = true;
+      parent.add(m);
+    };
+
     for (const f of plan.furniture) {
       if (f.parts && f.parts.length > 0) {
         const furnGroup = new THREE.Group();
@@ -240,19 +257,66 @@ export const Preview3D: React.FC<Preview3DProps> = ({ plan, rooms }) => {
         const wM = f.width / 1000;
         const dM = f.depth / 1000;
         const hM = f.height / 1000;
-        const geo =
-          f.symbol === 'table_round' || f.symbol === 'custom_round'
-            ? new THREE.CylinderGeometry(wM / 2, wM / 2, hM, 24)
-            : new THREE.BoxGeometry(wM, hM, dM);
         const mat = f.color
           ? new THREE.MeshStandardMaterial({ color: f.color, roughness: 0.75 })
           : furnMat;
-        const mesh = new THREE.Mesh(geo, mat);
-        mesh.position.set(f.x / 1000, hM / 2, f.y / 1000);
-        mesh.rotation.y = -(f.rotation * Math.PI) / 180;
-        mesh.castShadow = true;
-        mesh.receiveShadow = true;
-        group.add(mesh);
+        const fg = new THREE.Group();
+        fg.position.set(f.x / 1000, 0, f.y / 1000);
+        fg.rotation.y = -(f.rotation * Math.PI) / 180;
+
+        if (f.symbol === 'sofa' || f.symbol === 'armchair') {
+          const seatH = hM * 0.48;
+          const armW = Math.min(0.16, wM * 0.16);
+          const backD = Math.min(0.18, dM * 0.24);
+          addBox(fg, wM - armW * 2, seatH, dM - backD, 0, seatH / 2, backD / 2, mat);
+          addBox(fg, wM, hM, backD, 0, hM / 2, -dM / 2 + backD / 2, mat);
+          addBox(fg, armW, hM * 0.75, dM, -wM / 2 + armW / 2, (hM * 0.75) / 2, 0, mat);
+          addBox(fg, armW, hM * 0.75, dM, wM / 2 - armW / 2, (hM * 0.75) / 2, 0, mat);
+        } else if (f.symbol === 'bed_double' || f.symbol === 'bed_single') {
+          const baseH = hM * 0.65;
+          addBox(fg, wM, baseH, dM, 0, baseH / 2, 0, mat);
+          addBox(fg, wM, hM * 1.4, 0.08, 0, (hM * 1.4) / 2, -dM / 2 + 0.04, mat);
+          const pillowMat = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.9 });
+          if (f.symbol === 'bed_double') {
+            addBox(fg, wM * 0.36, 0.12, 0.35, -wM * 0.24, baseH + 0.06, -dM / 2 + 0.28, pillowMat);
+            addBox(fg, wM * 0.36, 0.12, 0.35, wM * 0.24, baseH + 0.06, -dM / 2 + 0.28, pillowMat);
+          } else {
+            addBox(fg, wM * 0.68, 0.12, 0.35, 0, baseH + 0.06, -dM / 2 + 0.28, pillowMat);
+          }
+        } else if (f.symbol === 'table_rect' || f.symbol === 'desk') {
+          const topT = 0.045;
+          addBox(fg, wM, topT, dM, 0, hM - topT / 2, 0, mat);
+          const legS = 0.05;
+          const legH = hM - topT;
+          for (const lx of [-wM / 2 + legS, wM / 2 - legS]) {
+            for (const lz of [-dM / 2 + legS, dM / 2 - legS]) {
+              addBox(fg, legS, legH, legS, lx, legH / 2, lz, mat);
+            }
+          }
+        } else if (f.symbol === 'table_round' || f.symbol === 'custom_round') {
+          const topT = 0.045;
+          const top = new THREE.Mesh(new THREE.CylinderGeometry(wM / 2, wM / 2, topT, 24), mat);
+          top.position.set(0, hM - topT / 2, 0);
+          top.castShadow = true;
+          fg.add(top);
+          const ped = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.12, hM - topT, 16), mat);
+          ped.position.set(0, (hM - topT) / 2, 0);
+          ped.castShadow = true;
+          fg.add(ped);
+        } else if (f.symbol === 'chair') {
+          const seatH = hM * 0.5;
+          addBox(fg, wM, 0.04, dM, 0, seatH, 0, mat);
+          addBox(fg, wM, hM - seatH, 0.04, 0, seatH + (hM - seatH) / 2, -dM / 2 + 0.02, mat);
+          for (const lx of [-wM / 2 + 0.03, wM / 2 - 0.03]) {
+            for (const lz of [-dM / 2 + 0.03, dM / 2 - 0.03]) {
+              addBox(fg, 0.035, seatH, 0.035, lx, seatH / 2, lz, mat);
+            }
+          }
+        } else {
+          addBox(fg, wM, hM, dM, 0, hM / 2, 0, mat);
+        }
+
+        group.add(fg);
       }
     }
   }, [plan, rooms]);

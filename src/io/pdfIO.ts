@@ -1,12 +1,16 @@
 import { jsPDF } from 'jspdf';
 import * as pdfjsLib from 'pdfjs-dist';
 import pdfjsWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
-import { DetectedRoom, FloorPlanState, UnderlayImage } from '../types/cad';
-import { formatArea, formatLength, getOpeningWorldGeometry, wallLength } from '../utils/geometry';
+import { DEFAULT_EXPORT_OPTIONS, DetectedRoom, ExportOptions, FloorPlanState, UnderlayImage } from '../types/cad';
+import { collectAutoDimensionRays, formatArea, formatLength, getOpeningWorldGeometry, wallLength } from '../utils/geometry';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfjsWorkerUrl;
 
-export function exportToPdf(plan: FloorPlanState, rooms: DetectedRoom[]): void {
+export function exportToPdf(
+  plan: FloorPlanState,
+  rooms: DetectedRoom[],
+  options: ExportOptions = DEFAULT_EXPORT_OPTIONS
+): void {
   // A3 landscape in mm (420 x 297)
   const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a3' });
   const pageW = 420;
@@ -49,93 +53,121 @@ export function exportToPdf(plan: FloorPlanState, rooms: DetectedRoom[]): void {
   doc.rect(margin - 4, margin - 4, pageW - (margin - 4) * 2, pageH - (margin - 4) * 2);
 
   // Furniture
-  doc.setDrawColor(100, 116, 139);
-  doc.setFillColor(248, 250, 252);
-  doc.setLineWidth(0.25);
-  for (const f of plan.furniture) {
-    const rad = (f.rotation * Math.PI) / 180;
-    const cos = Math.cos(rad);
-    const sin = Math.sin(rad);
-    const hw = f.width / 2;
-    const hd = f.depth / 2;
-    const pts = [
-      { x: -hw, y: -hd },
-      { x: hw, y: -hd },
-      { x: hw, y: hd },
-      { x: -hw, y: hd },
-    ].map((c) => ({
-      x: tx(f.x + c.x * cos - c.y * sin),
-      y: ty(f.y + c.x * sin + c.y * cos),
-    }));
-    for (let i = 0; i < 4; i++) {
-      const a = pts[i];
-      const b = pts[(i + 1) % 4];
-      doc.line(a.x, a.y, b.x, b.y);
+  if (options.showFurniture) {
+    doc.setDrawColor(100, 116, 139);
+    doc.setFillColor(248, 250, 252);
+    doc.setLineWidth(0.25);
+    for (const f of plan.furniture) {
+      const rad = (f.rotation * Math.PI) / 180;
+      const cos = Math.cos(rad);
+      const sin = Math.sin(rad);
+      const hw = f.width / 2;
+      const hd = f.depth / 2;
+      const pts = [
+        { x: -hw, y: -hd },
+        { x: hw, y: -hd },
+        { x: hw, y: hd },
+        { x: -hw, y: hd },
+      ].map((c) => ({
+        x: tx(f.x + c.x * cos - c.y * sin),
+        y: ty(f.y + c.x * sin + c.y * cos),
+      }));
+      for (let i = 0; i < 4; i++) {
+        const a = pts[i];
+        const b = pts[(i + 1) % 4];
+        doc.line(a.x, a.y, b.x, b.y);
+      }
     }
   }
 
   // Walls
-  doc.setDrawColor(15, 23, 42);
-  for (const w of plan.walls) {
-    doc.setLineWidth(Math.max(0.6, w.thickness * scale));
-    doc.line(tx(w.x1), ty(w.y1), tx(w.x2), ty(w.y2));
-  }
-
-  // Openings
-  for (const op of plan.openings) {
-    const wall = plan.walls.find((w) => w.id === op.wallId);
-    if (!wall) continue;
-    const g = getOpeningWorldGeometry(op, wall);
-    doc.setDrawColor(255, 255, 255);
-    doc.setLineWidth(Math.max(0.8, (wall.thickness + 20) * scale));
-    doc.line(tx(g.p1.x), ty(g.p1.y), tx(g.p2.x), ty(g.p2.y));
-
-    if (op.type === 'window') {
-      doc.setDrawColor(2, 132, 199);
-      doc.setLineWidth(Math.max(0.5, wall.thickness * 0.4 * scale));
-      doc.line(tx(g.p1.x), ty(g.p1.y), tx(g.p2.x), ty(g.p2.y));
-    } else {
-      const hinge = op.flipHinge ? g.p2 : g.p1;
-      const openEnd = {
-        x: hinge.x + g.nx * op.width * op.swingDir,
-        y: hinge.y + g.ny * op.width * op.swingDir,
-      };
-      doc.setDrawColor(15, 23, 42);
-      doc.setLineWidth(0.45);
-      doc.line(tx(hinge.x), ty(hinge.y), tx(openEnd.x), ty(openEnd.y));
+  if (options.showWalls) {
+    doc.setDrawColor(15, 23, 42);
+    for (const w of plan.walls) {
+      doc.setLineWidth(Math.max(0.6, w.thickness * scale));
+      doc.line(tx(w.x1), ty(w.y1), tx(w.x2), ty(w.y2));
     }
   }
 
-  // Dimensions
-  doc.setDrawColor(2, 132, 199);
-  doc.setTextColor(2, 132, 199);
-  doc.setFontSize(8);
-  for (const d of plan.dimensions) {
-    const len = wallLength(d);
-    if (len < 1) continue;
-    const ux = (d.x2 - d.x1) / len;
-    const uy = (d.y2 - d.y1) / len;
-    const nx = -uy;
-    const ny = ux;
-    const ax = tx(d.x1 + nx * d.offset);
-    const ay = ty(d.y1 + ny * d.offset);
-    const bx = tx(d.x2 + nx * d.offset);
-    const by = ty(d.y2 + ny * d.offset);
-    doc.setLineWidth(0.25);
-    doc.line(ax, ay, bx, by);
-    doc.text(formatLength(len, plan.units), (ax + bx) / 2, (ay + by) / 2 - 1.5, { align: 'center' });
+  // Openings
+  if (options.showOpenings) {
+    for (const op of plan.openings) {
+      const wall = plan.walls.find((w) => w.id === op.wallId);
+      if (!wall) continue;
+      const g = getOpeningWorldGeometry(op, wall);
+      doc.setDrawColor(255, 255, 255);
+      doc.setLineWidth(Math.max(0.8, (wall.thickness + 20) * scale));
+      doc.line(tx(g.p1.x), ty(g.p1.y), tx(g.p2.x), ty(g.p2.y));
+
+      if (op.type === 'window') {
+        doc.setDrawColor(2, 132, 199);
+        doc.setLineWidth(Math.max(0.5, wall.thickness * 0.4 * scale));
+        doc.line(tx(g.p1.x), ty(g.p1.y), tx(g.p2.x), ty(g.p2.y));
+      } else {
+        const hinge = op.flipHinge ? g.p2 : g.p1;
+        const openEnd = {
+          x: hinge.x + g.nx * op.width * op.swingDir,
+          y: hinge.y + g.ny * op.width * op.swingDir,
+        };
+        doc.setDrawColor(15, 23, 42);
+        doc.setLineWidth(0.45);
+        doc.line(tx(hinge.x), ty(hinge.y), tx(openEnd.x), ty(openEnd.y));
+      }
+    }
+  }
+
+  // Dimensions (manual + auto)
+  if (options.showManualDimensions) {
+    doc.setDrawColor(2, 132, 199);
+    doc.setTextColor(2, 132, 199);
+    doc.setFontSize(8);
+    for (const d of plan.dimensions) {
+      const len = wallLength(d);
+      if (len < 1) continue;
+      const ux = (d.x2 - d.x1) / len;
+      const uy = (d.y2 - d.y1) / len;
+      const nx = -uy;
+      const ny = ux;
+      const ax = tx(d.x1 + nx * d.offset);
+      const ay = ty(d.y1 + ny * d.offset);
+      const bx = tx(d.x2 + nx * d.offset);
+      const by = ty(d.y2 + ny * d.offset);
+      doc.setLineWidth(0.25);
+      doc.line(ax, ay, bx, by);
+      doc.text(formatLength(len, plan.units), (ax + bx) / 2, (ay + by) / 2 - 1.5, { align: 'center' });
+    }
+  }
+
+  const autoRays = collectAutoDimensionRays(plan.walls, plan.openings, plan.furniture, options);
+  if (autoRays.length > 0) {
+    doc.setDrawColor(217, 119, 6);
+    doc.setTextColor(217, 119, 6);
+    doc.setFontSize(7);
+    doc.setLineWidth(0.2);
+    for (const r of autoRays) {
+      const x1 = tx(r.from.x);
+      const y1 = ty(r.from.y);
+      const x2 = tx(r.to.x);
+      const y2 = ty(r.to.y);
+      doc.line(x1, y1, x2, y2);
+      doc.text(formatLength(r.distanceMm, plan.units), (x1 + x2) / 2, (y1 + y2) / 2 - 1, { align: 'center' });
+    }
   }
 
   // Room areas & labels
-  doc.setTextColor(15, 23, 42);
-  doc.setFontSize(9);
-  for (const l of plan.labels) {
-    doc.text(l.text, tx(l.x), ty(l.y), { align: 'center' });
+  if (options.showLabels) {
+    doc.setTextColor(15, 23, 42);
+    doc.setFontSize(9);
+    for (const l of plan.labels) {
+      doc.text(l.text, tx(l.x), ty(l.y), { align: 'center' });
+    }
   }
-  doc.setTextColor(3, 105, 161);
-  doc.setFontSize(8);
-  for (const r of rooms) {
-    doc.text(formatArea(r.areaSqM, plan.units), tx(r.centroid.x), ty(r.centroid.y + 220), { align: 'center' });
+  if (options.showRooms) {
+    doc.setTextColor(3, 105, 161);
+    doc.setFontSize(8);
+    for (const r of rooms) {
+      doc.text(formatArea(r.areaSqM, plan.units), tx(r.centroid.x), ty(r.centroid.y + 220), { align: 'center' });
+    }
   }
 
   // Title block at bottom

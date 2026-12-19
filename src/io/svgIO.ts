@@ -1,5 +1,5 @@
-import { FloorPlanState, Point, TextLabel, Wall } from '../types/cad';
-import { formatLength, getOpeningWorldGeometry, uid, wallLength } from '../utils/geometry';
+import { DEFAULT_EXPORT_OPTIONS, DetectedRoom, ExportOptions, FloorPlanState, Point, TextLabel, Wall } from '../types/cad';
+import { collectAutoDimensionRays, formatArea, formatLength, getOpeningWorldGeometry, uid, wallLength } from '../utils/geometry';
 
 function computeBounds(plan: FloorPlanState) {
   let minX = Infinity;
@@ -46,7 +46,11 @@ function escapeXml(s: string): string {
     .replace(/"/g, '&quot;');
 }
 
-export function exportToSvg(plan: FloorPlanState): string {
+export function exportToSvg(
+  plan: FloorPlanState,
+  options: ExportOptions = DEFAULT_EXPORT_OPTIONS,
+  rooms: DetectedRoom[] = []
+): string {
   const b = computeBounds(plan);
   const lines: string[] = [];
   lines.push(`<?xml version="1.0" encoding="UTF-8"?>`);
@@ -56,96 +60,125 @@ export function exportToSvg(plan: FloorPlanState): string {
   lines.push(`  <rect x="${b.minX}" y="${b.minY}" width="${b.width}" height="${b.height}" fill="#ffffff"/>`);
 
   // Walls
-  lines.push(`  <g id="walls" stroke="#1e293b" stroke-linecap="square">`);
-  for (const w of plan.walls) {
-    lines.push(
-      `    <line x1="${w.x1.toFixed(1)}" y1="${w.y1.toFixed(1)}" x2="${w.x2.toFixed(1)}" y2="${w.y2.toFixed(1)}" stroke-width="${w.thickness.toFixed(1)}"/>`
-    );
+  if (options.showWalls) {
+    lines.push(`  <g id="walls" stroke="#1e293b" stroke-linecap="square">`);
+    for (const w of plan.walls) {
+      lines.push(
+        `    <line x1="${w.x1.toFixed(1)}" y1="${w.y1.toFixed(1)}" x2="${w.x2.toFixed(1)}" y2="${w.y2.toFixed(1)}" stroke-width="${w.thickness.toFixed(1)}"/>`
+      );
+    }
+    lines.push(`  </g>`);
   }
-  lines.push(`  </g>`);
 
   // Openings (doors & windows)
-  lines.push(`  <g id="openings">`);
-  for (const op of plan.openings) {
-    const wall = plan.walls.find((w) => w.id === op.wallId);
-    if (!wall) continue;
-    const g = getOpeningWorldGeometry(op, wall);
-    // Clear wall gap
-    lines.push(
-      `    <line x1="${g.p1.x.toFixed(1)}" y1="${g.p1.y.toFixed(1)}" x2="${g.p2.x.toFixed(1)}" y2="${g.p2.y.toFixed(1)}" stroke="#ffffff" stroke-width="${(wall.thickness + 8).toFixed(1)}"/>`
-    );
-    if (op.type === 'window') {
+  if (options.showOpenings) {
+    lines.push(`  <g id="openings">`);
+    for (const op of plan.openings) {
+      const wall = plan.walls.find((w) => w.id === op.wallId);
+      if (!wall) continue;
+      const g = getOpeningWorldGeometry(op, wall);
       lines.push(
-        `    <line x1="${g.p1.x.toFixed(1)}" y1="${g.p1.y.toFixed(1)}" x2="${g.p2.x.toFixed(1)}" y2="${g.p2.y.toFixed(1)}" stroke="#0284c7" stroke-width="${Math.max(30, wall.thickness * 0.35).toFixed(1)}"/>`
+        `    <line x1="${g.p1.x.toFixed(1)}" y1="${g.p1.y.toFixed(1)}" x2="${g.p2.x.toFixed(1)}" y2="${g.p2.y.toFixed(1)}" stroke="#ffffff" stroke-width="${(wall.thickness + 8).toFixed(1)}"/>`
       );
-    } else {
-      const hinge = op.flipHinge ? g.p2 : g.p1;
-      const tip = op.flipHinge ? g.p1 : g.p2;
-      const openEnd: Point = {
-        x: hinge.x + g.nx * op.width * op.swingDir,
-        y: hinge.y + g.ny * op.width * op.swingDir,
-      };
-      lines.push(
-        `    <line x1="${hinge.x.toFixed(1)}" y1="${hinge.y.toFixed(1)}" x2="${openEnd.x.toFixed(1)}" y2="${openEnd.y.toFixed(1)}" stroke="#0f172a" stroke-width="35"/>`
-      );
-      const sweep = op.flipHinge
-        ? op.swingDir === 1 ? 0 : 1
-        : op.swingDir === 1 ? 1 : 0;
-      lines.push(
-        `    <path d="M ${tip.x.toFixed(1)} ${tip.y.toFixed(1)} A ${op.width.toFixed(1)} ${op.width.toFixed(1)} 0 0 ${sweep} ${openEnd.x.toFixed(1)} ${openEnd.y.toFixed(1)}" fill="none" stroke="#64748b" stroke-width="20" stroke-dasharray="60 40"/>`
-      );
+      if (op.type === 'window') {
+        lines.push(
+          `    <line x1="${g.p1.x.toFixed(1)}" y1="${g.p1.y.toFixed(1)}" x2="${g.p2.x.toFixed(1)}" y2="${g.p2.y.toFixed(1)}" stroke="#0284c7" stroke-width="${Math.max(30, wall.thickness * 0.35).toFixed(1)}"/>`
+        );
+      } else {
+        const hinge = op.flipHinge ? g.p2 : g.p1;
+        const tip = op.flipHinge ? g.p1 : g.p2;
+        const openEnd: Point = {
+          x: hinge.x + g.nx * op.width * op.swingDir,
+          y: hinge.y + g.ny * op.width * op.swingDir,
+        };
+        lines.push(
+          `    <line x1="${hinge.x.toFixed(1)}" y1="${hinge.y.toFixed(1)}" x2="${openEnd.x.toFixed(1)}" y2="${openEnd.y.toFixed(1)}" stroke="#0f172a" stroke-width="35"/>`
+        );
+        const sweep = op.flipHinge
+          ? op.swingDir === 1 ? 0 : 1
+          : op.swingDir === 1 ? 1 : 0;
+        lines.push(
+          `    <path d="M ${tip.x.toFixed(1)} ${tip.y.toFixed(1)} A ${op.width.toFixed(1)} ${op.width.toFixed(1)} 0 0 ${sweep} ${openEnd.x.toFixed(1)} ${openEnd.y.toFixed(1)}" fill="none" stroke="#64748b" stroke-width="20" stroke-dasharray="60 40"/>`
+        );
+      }
     }
+    lines.push(`  </g>`);
   }
-  lines.push(`  </g>`);
 
   // Furniture
-  lines.push(`  <g id="furniture" fill="#f1f5f9" stroke="#475569" stroke-width="25">`);
-  for (const f of plan.furniture) {
-    lines.push(
-      `    <g transform="translate(${f.x.toFixed(1)} ${f.y.toFixed(1)}) rotate(${f.rotation.toFixed(1)})">`
-    );
-    if (f.symbol === 'table_round') {
-      lines.push(`      <ellipse cx="0" cy="0" rx="${(f.width / 2).toFixed(1)}" ry="${(f.depth / 2).toFixed(1)}"/>`);
-    } else {
+  if (options.showFurniture) {
+    lines.push(`  <g id="furniture" fill="#f1f5f9" stroke="#475569" stroke-width="25">`);
+    for (const f of plan.furniture) {
       lines.push(
-        `      <rect x="${(-f.width / 2).toFixed(1)}" y="${(-f.depth / 2).toFixed(1)}" width="${f.width.toFixed(1)}" height="${f.depth.toFixed(1)}" rx="30"/>`
+        `    <g transform="translate(${f.x.toFixed(1)} ${f.y.toFixed(1)}) rotate(${f.rotation.toFixed(1)})">`
+      );
+      if (f.symbol === 'table_round' || f.symbol === 'custom_round') {
+        lines.push(`      <ellipse cx="0" cy="0" rx="${(f.width / 2).toFixed(1)}" ry="${(f.depth / 2).toFixed(1)}"/>`);
+      } else {
+        lines.push(
+          `      <rect x="${(-f.width / 2).toFixed(1)}" y="${(-f.depth / 2).toFixed(1)}" width="${f.width.toFixed(1)}" height="${f.depth.toFixed(1)}" rx="30"/>`
+        );
+      }
+      lines.push(
+        `      <text x="0" y="45" text-anchor="middle" font-family="sans-serif" font-size="130" fill="#334155" stroke="none">${escapeXml(f.label)}</text>`
+      );
+      lines.push(`    </g>`);
+    }
+    lines.push(`  </g>`);
+  }
+
+  // Dimensions (manual + auto)
+  const autoRays = collectAutoDimensionRays(plan.walls, plan.openings, plan.furniture, options);
+  if (options.showManualDimensions || autoRays.length > 0) {
+    lines.push(`  <g id="dimensions" stroke="#0284c7" fill="#0284c7" font-family="sans-serif" font-size="160">`);
+    if (options.showManualDimensions) {
+      for (const d of plan.dimensions) {
+        const len = wallLength(d);
+        if (len < 1) continue;
+        const ux = (d.x2 - d.x1) / len;
+        const uy = (d.y2 - d.y1) / len;
+        const nx = -uy;
+        const ny = ux;
+        const ax = d.x1 + nx * d.offset;
+        const ay = d.y1 + ny * d.offset;
+        const bx = d.x2 + nx * d.offset;
+        const by = d.y2 + ny * d.offset;
+        lines.push(`    <line x1="${ax.toFixed(1)}" y1="${ay.toFixed(1)}" x2="${bx.toFixed(1)}" y2="${by.toFixed(1)}" stroke-width="20"/>`);
+        lines.push(`    <line x1="${d.x1.toFixed(1)}" y1="${d.y1.toFixed(1)}" x2="${ax.toFixed(1)}" y2="${ay.toFixed(1)}" stroke-width="12" stroke-dasharray="40 30"/>`);
+        lines.push(`    <line x1="${d.x2.toFixed(1)}" y1="${d.y2.toFixed(1)}" x2="${bx.toFixed(1)}" y2="${by.toFixed(1)}" stroke-width="12" stroke-dasharray="40 30"/>`);
+        lines.push(
+          `    <text x="${((ax + bx) / 2).toFixed(1)}" y="${((ay + by) / 2 - 60).toFixed(1)}" text-anchor="middle" stroke="none">${escapeXml(formatLength(len, plan.units))}</text>`
+        );
+      }
+    }
+    for (const r of autoRays) {
+      lines.push(
+        `    <line x1="${r.from.x.toFixed(1)}" y1="${r.from.y.toFixed(1)}" x2="${r.to.x.toFixed(1)}" y2="${r.to.y.toFixed(1)}" stroke="#d97706" stroke-width="14" stroke-dasharray="50 35"/>`
+      );
+      lines.push(
+        `    <text x="${((r.from.x + r.to.x) / 2).toFixed(1)}" y="${((r.from.y + r.to.y) / 2 - 45).toFixed(1)}" text-anchor="middle" fill="#d97706" stroke="none" font-size="135">${escapeXml(formatLength(r.distanceMm, plan.units))}</text>`
       );
     }
-    lines.push(
-      `      <text x="0" y="45" text-anchor="middle" font-family="sans-serif" font-size="130" fill="#334155" stroke="none">${escapeXml(f.label)}</text>`
-    );
-    lines.push(`    </g>`);
+    lines.push(`  </g>`);
   }
-  lines.push(`  </g>`);
 
-  // Dimensions
-  lines.push(`  <g id="dimensions" stroke="#0284c7" fill="#0284c7" font-family="sans-serif" font-size="160">`);
-  for (const d of plan.dimensions) {
-    const len = wallLength(d);
-    if (len < 1) continue;
-    const ux = (d.x2 - d.x1) / len;
-    const uy = (d.y2 - d.y1) / len;
-    const nx = -uy;
-    const ny = ux;
-    const ax = d.x1 + nx * d.offset;
-    const ay = d.y1 + ny * d.offset;
-    const bx = d.x2 + nx * d.offset;
-    const by = d.y2 + ny * d.offset;
-    lines.push(`    <line x1="${ax.toFixed(1)}" y1="${ay.toFixed(1)}" x2="${bx.toFixed(1)}" y2="${by.toFixed(1)}" stroke-width="20"/>`);
-    lines.push(`    <line x1="${d.x1.toFixed(1)}" y1="${d.y1.toFixed(1)}" x2="${ax.toFixed(1)}" y2="${ay.toFixed(1)}" stroke-width="12" stroke-dasharray="40 30"/>`);
-    lines.push(`    <line x1="${d.x2.toFixed(1)}" y1="${d.y2.toFixed(1)}" x2="${bx.toFixed(1)}" y2="${by.toFixed(1)}" stroke-width="12" stroke-dasharray="40 30"/>`);
-    lines.push(
-      `    <text x="${((ax + bx) / 2).toFixed(1)}" y="${((ay + by) / 2 - 60).toFixed(1)}" text-anchor="middle" stroke="none">${escapeXml(formatLength(len, plan.units))}</text>`
-    );
+  // Labels & Room Areas
+  if (options.showLabels || (options.showRooms && rooms.length > 0)) {
+    lines.push(`  <g id="labels" fill="#0f172a" font-family="sans-serif" font-size="220" font-weight="600">`);
+    if (options.showLabels) {
+      for (const l of plan.labels) {
+        lines.push(`    <text x="${l.x.toFixed(1)}" y="${l.y.toFixed(1)}" text-anchor="middle">${escapeXml(l.text)}</text>`);
+      }
+    }
+    if (options.showRooms) {
+      for (const r of rooms) {
+        lines.push(
+          `    <text x="${r.centroid.x.toFixed(1)}" y="${(r.centroid.y + 220).toFixed(1)}" text-anchor="middle" fill="#0369a1" font-size="170">${escapeXml(formatArea(r.areaSqM, plan.units))}</text>`
+        );
+      }
+    }
+    lines.push(`  </g>`);
   }
-  lines.push(`  </g>`);
-
-  // Labels
-  lines.push(`  <g id="labels" fill="#0f172a" font-family="sans-serif" font-size="220" font-weight="600">`);
-  for (const l of plan.labels) {
-    lines.push(`    <text x="${l.x.toFixed(1)}" y="${l.y.toFixed(1)}" text-anchor="middle">${escapeXml(l.text)}</text>`);
-  }
-  lines.push(`  </g>`);
 
   lines.push(`</svg>`);
   return lines.join('\n');

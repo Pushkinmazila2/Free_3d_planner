@@ -1,10 +1,11 @@
-import { DetectedRoom, FloorPlanState, LayerVisibility, UnderlayImage } from '../types/cad';
+import { DEFAULT_EXPORT_OPTIONS, DetectedRoom, ExportOptions, FloorPlanState, UnderlayImage } from '../types/cad';
 import { renderFloorPlan2D } from '../utils/canvasRenderer';
+import { collectAutoDimensionRays } from '../utils/geometry';
 
 export async function exportToPng(
   plan: FloorPlanState,
   rooms: DetectedRoom[],
-  layers: LayerVisibility,
+  options: ExportOptions = DEFAULT_EXPORT_OPTIONS,
   theme: 'light' | 'blueprint' = 'light'
 ): Promise<Blob> {
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
@@ -38,6 +39,16 @@ export async function exportToPng(
   const ctx = canvas.getContext('2d');
   if (!ctx) throw new Error('Canvas 2D context unavailable');
 
+  const filteredPlan: FloorPlanState = {
+    ...plan,
+    walls: options.showWalls ? plan.walls : [],
+    openings: options.showOpenings ? plan.openings : [],
+    furniture: options.showFurniture ? plan.furniture : [],
+    labels: options.showLabels ? plan.labels : [],
+    dimensions: options.showManualDimensions ? plan.dimensions : [],
+  };
+  const autoRays = collectAutoDimensionRays(plan.walls, plan.openings, plan.furniture, options);
+
   renderFloorPlan2D({
     ctx,
     width: targetWidth,
@@ -45,10 +56,19 @@ export async function exportToPng(
     panX: -(minX - margin) * zoom,
     panY: -(minY - margin) * zoom,
     zoom,
-    plan,
+    plan: filteredPlan,
     rooms,
-    layers: { ...layers, underlay: false },
+    layers: {
+      grid: options.showGrid,
+      dimensions: options.showManualDimensions,
+      autoDimensions: false,
+      furniture: options.showFurniture,
+      labels: options.showLabels,
+      underlay: false,
+      rooms: options.showRooms,
+    },
     selection: [],
+    clearanceRays: autoRays,
     theme,
   });
 

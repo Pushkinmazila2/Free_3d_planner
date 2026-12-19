@@ -1,11 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import {
+  collectAutoDimensionRays,
   computeNearestClearances,
+  computeOpeningWallDistances,
   computeRelativeWallAngle,
   detectRooms,
   formatLength,
   getFurnitureAabb,
   getRoomContents,
+  recomputeOpeningsForUpdatedWalls,
   snapPoint,
 } from './geometry';
 import { SAMPLE_APARTMENT } from '../data/sampleApartment';
@@ -79,5 +82,41 @@ describe('geometry utilities', () => {
     const rooms = detectRooms(SAMPLE_APARTMENT.walls);
     const allMatched = rooms.flatMap((r) => getRoomContents(r, SAMPLE_APARTMENT.furniture, SAMPLE_APARTMENT.labels).items);
     expect(allMatched.length).toBe(SAMPLE_APARTMENT.furniture.length);
+  });
+
+  it('computes distances from door/window edges to adjacent wall corners', () => {
+    const wall = { id: 'w1', x1: 0, y1: 0, x2: 4000, y2: 0, thickness: 150, height: 2700 };
+    const door = { id: 'd1', wallId: 'w1', type: 'door' as const, offset: 0.5, width: 1000, height: 2100, sillHeight: 0, swingDir: 1 as const };
+    const rays = computeOpeningWallDistances(door, wall);
+    expect(rays).toHaveLength(2);
+    expect(rays[0].distanceMm).toBe(1500);
+    expect(rays[1].distanceMm).toBe(1500);
+  });
+
+  it('collects auto dimension rays according to export options', () => {
+    const rays = collectAutoDimensionRays(
+      SAMPLE_APARTMENT.walls,
+      SAMPLE_APARTMENT.openings,
+      SAMPLE_APARTMENT.furniture,
+      { showWallLengths: true, showOpeningDistances: true, showFurnitureClearances: false }
+    );
+    expect(rays.length).toBeGreaterThan(SAMPLE_APARTMENT.walls.length);
+  });
+
+  it('keeps door position and width unchanged when host wall is resized', () => {
+    const oldWalls: Wall[] = [
+      { id: 'w1', x1: 0, y1: 0, x2: 4000, y2: 0, thickness: 150, height: 2700 },
+    ];
+    const nextWalls: Wall[] = [
+      { id: 'w1', x1: 0, y1: 0, x2: 6000, y2: 0, thickness: 150, height: 2700 },
+    ];
+    // Door centered at x = 1000mm (offset 0.25 of 4000mm), width 900mm
+    const openings = [
+      { id: 'd1', wallId: 'w1', type: 'door' as const, offset: 0.25, width: 900, height: 2100, sillHeight: 0, swingDir: 1 as const },
+    ];
+    const updated = recomputeOpeningsForUpdatedWalls(oldWalls, nextWalls, openings);
+    expect(updated[0].width).toBe(900);
+    // Center in world coords should remain 1000mm -> 1000 / 6000 = 1/6
+    expect(updated[0].offset * 6000).toBeCloseTo(1000, 1);
   });
 });

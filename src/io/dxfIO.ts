@@ -1,5 +1,5 @@
-import { FloorPlanState, Point, TextLabel, Wall } from '../types/cad';
-import { getOpeningWorldGeometry, uid, wallLength } from '../utils/geometry';
+import { DEFAULT_EXPORT_OPTIONS, ExportOptions, FloorPlanState, Point, TextLabel, Wall } from '../types/cad';
+import { collectAutoDimensionRays, formatLength, getOpeningWorldGeometry, uid, wallLength } from '../utils/geometry';
 
 function dxfLine(layer: string, x1: number, y1: number, x2: number, y2: number): string {
   // Invert Y for standard CAD Y-up coordinate system
@@ -27,70 +27,102 @@ function dxfText(layer: string, x: number, y: number, text: string, height = 180
   ].join('\n');
 }
 
-export function exportToDxf(plan: FloorPlanState): string {
+export function exportToDxf(
+  plan: FloorPlanState,
+  options: ExportOptions = DEFAULT_EXPORT_OPTIONS
+): string {
   const entities: string[] = [];
 
   // Walls as double-line architectural walls on WALLS layer
-  for (const w of plan.walls) {
-    const len = wallLength(w);
-    if (len < 1) continue;
-    const ux = (w.x2 - w.x1) / len;
-    const uy = (w.y2 - w.y1) / len;
-    const nx = (-uy * w.thickness) / 2;
-    const ny = (ux * w.thickness) / 2;
-    entities.push(dxfLine('WALLS', w.x1 + nx, w.y1 + ny, w.x2 + nx, w.y2 + ny));
-    entities.push(dxfLine('WALLS', w.x1 - nx, w.y1 - ny, w.x2 - nx, w.y2 - ny));
-    entities.push(dxfLine('WALLS', w.x1 + nx, w.y1 + ny, w.x1 - nx, w.y1 - ny));
-    entities.push(dxfLine('WALLS', w.x2 + nx, w.y2 + ny, w.x2 - nx, w.y2 - ny));
+  if (options.showWalls) {
+    for (const w of plan.walls) {
+      const len = wallLength(w);
+      if (len < 1) continue;
+      const ux = (w.x2 - w.x1) / len;
+      const uy = (w.y2 - w.y1) / len;
+      const nx = (-uy * w.thickness) / 2;
+      const ny = (ux * w.thickness) / 2;
+      entities.push(dxfLine('WALLS', w.x1 + nx, w.y1 + ny, w.x2 + nx, w.y2 + ny));
+      entities.push(dxfLine('WALLS', w.x1 - nx, w.y1 - ny, w.x2 - nx, w.y2 - ny));
+      entities.push(dxfLine('WALLS', w.x1 + nx, w.y1 + ny, w.x1 - nx, w.y1 - ny));
+      entities.push(dxfLine('WALLS', w.x2 + nx, w.y2 + ny, w.x2 - nx, w.y2 - ny));
+    }
   }
 
   // Openings
-  for (const op of plan.openings) {
-    const wall = plan.walls.find((w) => w.id === op.wallId);
-    if (!wall) continue;
-    const g = getOpeningWorldGeometry(op, wall);
-    const layer = op.type === 'door' ? 'DOORS' : 'WINDOWS';
-    entities.push(dxfLine(layer, g.p1.x, g.p1.y, g.p2.x, g.p2.y));
-    if (op.type === 'door') {
-      const hinge = op.flipHinge ? g.p2 : g.p1;
-      const openEnd: Point = {
-        x: hinge.x + g.nx * op.width * op.swingDir,
-        y: hinge.y + g.ny * op.width * op.swingDir,
-      };
-      entities.push(dxfLine(layer, hinge.x, hinge.y, openEnd.x, openEnd.y));
+  if (options.showOpenings) {
+    for (const op of plan.openings) {
+      const wall = plan.walls.find((w) => w.id === op.wallId);
+      if (!wall) continue;
+      const g = getOpeningWorldGeometry(op, wall);
+      const layer = op.type === 'door' ? 'DOORS' : 'WINDOWS';
+      entities.push(dxfLine(layer, g.p1.x, g.p1.y, g.p2.x, g.p2.y));
+      if (op.type === 'door') {
+        const hinge = op.flipHinge ? g.p2 : g.p1;
+        const openEnd: Point = {
+          x: hinge.x + g.nx * op.width * op.swingDir,
+          y: hinge.y + g.ny * op.width * op.swingDir,
+        };
+        entities.push(dxfLine(layer, hinge.x, hinge.y, openEnd.x, openEnd.y));
+      }
     }
   }
 
   // Furniture bounding boxes
-  for (const f of plan.furniture) {
-    const rad = (f.rotation * Math.PI) / 180;
-    const cos = Math.cos(rad);
-    const sin = Math.sin(rad);
-    const hw = f.width / 2;
-    const hd = f.depth / 2;
-    const corners: Point[] = [
-      { x: -hw, y: -hd },
-      { x: hw, y: -hd },
-      { x: hw, y: hd },
-      { x: -hw, y: hd },
-    ].map((c) => ({
-      x: f.x + c.x * cos - c.y * sin,
-      y: f.y + c.x * sin + c.y * cos,
-    }));
-    for (let i = 0; i < 4; i++) {
-      const a = corners[i];
-      const b = corners[(i + 1) % 4];
-      entities.push(dxfLine('FURNITURE', a.x, a.y, b.x, b.y));
+  if (options.showFurniture) {
+    for (const f of plan.furniture) {
+      const rad = (f.rotation * Math.PI) / 180;
+      const cos = Math.cos(rad);
+      const sin = Math.sin(rad);
+      const hw = f.width / 2;
+      const hd = f.depth / 2;
+      const corners: Point[] = [
+        { x: -hw, y: -hd },
+        { x: hw, y: -hd },
+        { x: hw, y: hd },
+        { x: -hw, y: hd },
+      ].map((c) => ({
+        x: f.x + c.x * cos - c.y * sin,
+        y: f.y + c.x * sin + c.y * cos,
+      }));
+      for (let i = 0; i < 4; i++) {
+        const a = corners[i];
+        const b = corners[(i + 1) % 4];
+        entities.push(dxfLine('FURNITURE', a.x, a.y, b.x, b.y));
+      }
+      entities.push(dxfText('FURNITURE', f.x, f.y, f.label, 120));
     }
-    entities.push(dxfText('FURNITURE', f.x, f.y, f.label, 120));
+  }
+
+  // Dimensions (manual + auto)
+  if (options.showManualDimensions) {
+    for (const d of plan.dimensions) {
+      const len = wallLength(d);
+      if (len < 1) continue;
+      const nx = -(d.y2 - d.y1) / len;
+      const ny = (d.x2 - d.x1) / len;
+      const ax = d.x1 + nx * d.offset;
+      const ay = d.y1 + ny * d.offset;
+      const bx = d.x2 + nx * d.offset;
+      const by = d.y2 + ny * d.offset;
+      entities.push(dxfLine('DIMENSIONS', ax, ay, bx, by));
+      entities.push(dxfText('DIMENSIONS', (ax + bx) / 2, (ay + by) / 2 - 60, formatLength(len, plan.units), 140));
+    }
+  }
+  const autoRays = collectAutoDimensionRays(plan.walls, plan.openings, plan.furniture, options);
+  for (const r of autoRays) {
+    entities.push(dxfLine('DIMENSIONS', r.from.x, r.from.y, r.to.x, r.to.y));
+    entities.push(dxfText('DIMENSIONS', (r.from.x + r.to.x) / 2, (r.from.y + r.to.y) / 2 - 40, formatLength(r.distanceMm, plan.units), 120));
   }
 
   // Labels
-  for (const l of plan.labels) {
-    entities.push(dxfText('TEXT', l.x, l.y, l.text, 200));
+  if (options.showLabels) {
+    for (const l of plan.labels) {
+      entities.push(dxfText('TEXT', l.x, l.y, l.text, 200));
+    }
   }
 
-  const layers = ['WALLS', 'DOORS', 'WINDOWS', 'FURNITURE', 'TEXT'];
+  const layers = ['WALLS', 'DOORS', 'WINDOWS', 'FURNITURE', 'DIMENSIONS', 'TEXT'];
   const layerTable = layers
     .map((name, idx) =>
       ['0', 'LAYER', '2', name, '70', '0', '62', String((idx % 6) + 1), '6', 'CONTINUOUS'].join('\n')

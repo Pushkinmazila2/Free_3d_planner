@@ -9,11 +9,14 @@ import {
   DetectedRoom,
 } from '../types/cad';
 import {
+  computeAllObjectClearances,
   computeNearestClearances,
+  computeOpeningWallDistances,
   dist,
   getFurnitureAabb,
   getOpeningWorldGeometry,
   projectPointOnSegment,
+  recomputeOpeningsForUpdatedWalls,
   snapPoint,
   SnapResult,
   uid,
@@ -187,8 +190,21 @@ export const Canvas2D: React.FC<Canvas2DProps> = ({
         selection.length === 1 && selection[0].kind === 'furniture'
           ? plan.furniture.find((f) => f.id === selection[0].id)
           : undefined;
+      const selectedOp =
+        selection.length === 1 && selection[0].kind === 'opening'
+          ? plan.openings.find((o) => o.id === selection[0].id)
+          : undefined;
+      const selectedOpWall = selectedOp
+        ? plan.walls.find((w) => w.id === selectedOp.wallId)
+        : undefined;
       const clearanceRays = selectedFurn
         ? computeNearestClearances(getFurnitureAabb(selectedFurn), plan.walls, plan.furniture, selectedFurn.id)
+        : selectedOp && selectedOpWall
+        ? computeOpeningWallDistances(selectedOp, selectedOpWall)
+        : undefined;
+
+      const autoClearanceRays = layers.autoDimensions
+        ? computeAllObjectClearances(plan.walls, plan.furniture)
         : undefined;
 
       renderFloorPlan2D({
@@ -205,6 +221,7 @@ export const Canvas2D: React.FC<Canvas2DProps> = ({
         hovered: tool === 'select' ? hovered : null,
         marqueeBox,
         clearanceRays,
+        autoClearanceRays,
         theme: 'blueprint',
         underlayImgElement: underlayImgRef.current,
         draftWallStart,
@@ -662,9 +679,8 @@ export const Canvas2D: React.FC<Canvas2DProps> = ({
       setSnapInfo({ point: pt, kind: cornerSnap.snappedTo, guides: cornerSnap.guides });
 
       onChangePlan(
-        (prev) => ({
-          ...prev,
-          walls: prev.walls.map((w) => {
+        (prev) => {
+          const nextWalls = prev.walls.map((w) => {
             const match1 = linked.some((l) => l.wallId === w.id && l.end === '1');
             const match2 = linked.some((l) => l.wallId === w.id && l.end === '2');
             if (!match1 && !match2) return w;
@@ -675,8 +691,13 @@ export const Canvas2D: React.FC<Canvas2DProps> = ({
               x2: match2 ? pt.x : w.x2,
               y2: match2 ? pt.y : w.y2,
             };
-          }),
-        }),
+          });
+          return {
+            ...prev,
+            walls: nextWalls,
+            openings: recomputeOpeningsForUpdatedWalls(prev.walls, nextWalls, prev.openings),
+          };
+        },
         false
       );
     } else if (drag.mode === 'move_wall' && drag.origWall) {
