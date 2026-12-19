@@ -217,10 +217,13 @@ export const Preview3D: React.FC<Preview3DProps> = ({ plan, rooms }) => {
       const dM = f.depth / 1000;
       const hM = f.height / 1000;
       const geo =
-        f.symbol === 'table_round'
+        f.symbol === 'table_round' || f.symbol === 'custom_round'
           ? new THREE.CylinderGeometry(wM / 2, wM / 2, hM, 24)
           : new THREE.BoxGeometry(wM, hM, dM);
-      const mesh = new THREE.Mesh(geo, furnMat);
+      const mat = f.color
+        ? new THREE.MeshStandardMaterial({ color: f.color, roughness: 0.75 })
+        : furnMat;
+      const mesh = new THREE.Mesh(geo, mat);
       mesh.position.set(f.x / 1000, hM / 2, f.y / 1000);
       mesh.rotation.y = -(f.rotation * Math.PI) / 180;
       mesh.castShadow = true;

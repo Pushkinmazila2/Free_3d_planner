@@ -48,7 +48,7 @@ export async function exportToPng(
     plan,
     rooms,
     layers: { ...layers, underlay: false },
-    selection: null,
+    selection: [],
     theme,
   });
 

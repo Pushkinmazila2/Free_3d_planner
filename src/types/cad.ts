@@ -58,7 +58,9 @@ export type FurnitureSymbolType =
   | 'shower'
   | 'bath_sink'
   | 'wardrobe'
-  | 'washer';
+  | 'washer'
+  | 'custom_rect'
+  | 'custom_round';
 
 export interface FurnitureItem {
   id: string;
@@ -70,6 +72,7 @@ export interface FurnitureItem {
   depth: number; // mm
   height: number; // mm
   rotation: number; // degrees
+  color?: string;
 }
 
 export interface DimensionLine {
@@ -128,10 +131,11 @@ export interface FloorPlanState {
   underlay: UnderlayImage | null;
 }
 
-export type SelectionTarget =
+export type SelectionItem =
   | { kind: 'wall'; id: string }
   | { kind: 'opening'; id: string }
   | { kind: 'furniture'; id: string }
   | { kind: 'dimension'; id: string }
-  | { kind: 'label'; id: string }
-  | null;
+  | { kind: 'label'; id: string };
+
+export type SelectionTarget = SelectionItem | null;

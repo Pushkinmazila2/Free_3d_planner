@@ -3,6 +3,7 @@ import {
   FloorPlanState,
   LayerVisibility,
   Point,
+  SelectionItem,
   SelectionTarget,
   ToolType,
   DetectedRoom,
@@ -21,14 +22,16 @@ import {
 import { renderFloorPlan2D } from '../utils/canvasRenderer';
 import { FurnitureCatalogEntry } from '../data/furnitureCatalog';
 
+type FurnitureTemplate = FurnitureCatalogEntry & { color?: string };
+
 interface Canvas2DProps {
   plan: FloorPlanState;
   rooms: DetectedRoom[];
   layers: LayerVisibility;
   tool: ToolType;
-  selectedFurnitureTemplate: FurnitureCatalogEntry;
-  selection: SelectionTarget;
-  onSelect: (sel: SelectionTarget) => void;
+  selectedFurnitureTemplate: FurnitureTemplate;
+  selection: SelectionItem[];
+  onSelect: (sel: SelectionItem[]) => void;
   onChangePlan: (updater: (prev: FloorPlanState) => FloorPlanState, recordHistory?: boolean) => void;
   snapGrid: boolean;
   snapEndpoints: boolean;
@@ -180,8 +183,8 @@ export const Canvas2D: React.FC<Canvas2DProps> = ({
       ctx.save();
       ctx.scale(dpr, dpr);
       const selectedFurn =
-        selection?.kind === 'furniture'
-          ? plan.furniture.find((f) => f.id === selection.id)
+        selection.length === 1 && selection[0].kind === 'furniture'
+          ? plan.furniture.find((f) => f.id === selection[0].id)
           : undefined;
       const clearanceRays = selectedFurn
         ? computeNearestClearances(getFurnitureAabb(selectedFurn), plan.walls, plan.furniture, selectedFurn.id)
@@ -329,8 +332,9 @@ export const Canvas2D: React.FC<Canvas2DProps> = ({
 
     if (tool === 'select') {
       const hit = hitTest(rawWorld);
-      onSelect(hit);
+      const isCtrl = e.ctrlKey || e.metaKey;
       if (!hit) {
+        if (!isCtrl) onSelect([]);
         dragRef.current = {
           mode: 'marquee',
           startScreen: { x: e.clientX, y: e.clientY },
@@ -339,6 +343,20 @@ export const Canvas2D: React.FC<Canvas2DProps> = ({
         };
         setMarqueeBox({ start: rawWorld, end: rawWorld });
         return;
+      }
+
+      if (isCtrl) {
+        const exists = selection.some((s) => s.kind === hit.kind && s.id === hit.id);
+        onSelect(
+          exists
+            ? selection.filter((s) => !(s.kind === hit.kind && s.id === hit.id))
+            : [...selection, hit]
+        );
+        return;
+      }
+
+      if (!selection.some((s) => s.kind === hit.kind && s.id === hit.id)) {
+        onSelect([hit]);
       }
 
       if (hit.kind === 'wall') {
@@ -443,7 +461,7 @@ export const Canvas2D: React.FC<Canvas2DProps> = ({
             },
           ],
         }));
-        onSelect({ kind: 'opening', id: newId });
+        onSelect([{ kind: 'opening', id: newId }]);
       }
       return;
     }
@@ -458,7 +476,7 @@ export const Canvas2D: React.FC<Canvas2DProps> = ({
             ...prev,
             dimensions: [...prev.dimensions, { id: newId, x1: dimStart.x, y1: dimStart.y, x2: pt.x, y2: pt.y, offset: -450 }],
           }));
-          onSelect({ kind: 'dimension', id: newId });
+          onSelect([{ kind: 'dimension', id: newId }]);
         }
         setDimStart(null);
       }
@@ -473,7 +491,7 @@ export const Canvas2D: React.FC<Canvas2DProps> = ({
           ...prev,
           labels: [...prev.labels, { id: newId, x: pt.x, y: pt.y, text: txt.trim() }],
         }));
-        onSelect({ kind: 'label', id: newId });
+        onSelect([{ kind: 'label', id: newId }]);
       }
       return;
     }
@@ -494,10 +512,11 @@ export const Canvas2D: React.FC<Canvas2DProps> = ({
             depth: selectedFurnitureTemplate.depth,
             height: selectedFurnitureTemplate.height,
             rotation: 0,
+            color: selectedFurnitureTemplate.color,
           },
         ],
       }));
-      onSelect({ kind: 'furniture', id: newId });
+      onSelect([{ kind: 'furniture', id: newId }]);
       return;
     }
 
@@ -530,7 +549,7 @@ export const Canvas2D: React.FC<Canvas2DProps> = ({
         if (hit.kind === 'label') return { ...prev, labels: prev.labels.filter((l) => l.id !== hit.id) };
         return prev;
       });
-      onSelect(null);
+      onSelect([]);
     }
   };
 
@@ -682,7 +701,7 @@ export const Canvas2D: React.FC<Canvas2DProps> = ({
     }
   };
 
-  const handleMouseUp = () => {
+  const handleMouseUp = (e: React.MouseEvent) => {
     if (dragRef.current.mode === 'marquee' && marqueeBox) {
       const minX = Math.min(marqueeBox.start.x, marqueeBox.end.x);
       const maxX = Math.max(marqueeBox.start.x, marqueeBox.end.x);
@@ -690,17 +709,39 @@ export const Canvas2D: React.FC<Canvas2DProps> = ({
       const maxY = Math.max(marqueeBox.start.y, marqueeBox.end.y);
       if (maxX - minX > 50 || maxY - minY > 50) {
         const inside = (x: number, y: number) => x >= minX && x <= maxX && y >= minY && y <= maxY;
-        const foundFurn = plan.furniture.find((f) => inside(f.x, f.y));
-        if (foundFurn) {
-          onSelect({ kind: 'furniture', id: foundFurn.id });
-        } else {
-          const foundLabel = plan.labels.find((l) => inside(l.x, l.y));
-          if (foundLabel) {
-            onSelect({ kind: 'label', id: foundLabel.id });
-          } else {
-            const foundWall = plan.walls.find((w) => inside((w.x1 + w.x2) / 2, (w.y1 + w.y2) / 2));
-            if (foundWall) onSelect({ kind: 'wall', id: foundWall.id });
+        const collected: SelectionItem[] = [];
+        for (const f of plan.furniture) {
+          if (inside(f.x, f.y)) collected.push({ kind: 'furniture', id: f.id });
+        }
+        for (const w of plan.walls) {
+          if (inside(w.x1, w.y1) || inside(w.x2, w.y2) || inside((w.x1 + w.x2) / 2, (w.y1 + w.y2) / 2)) {
+            collected.push({ kind: 'wall', id: w.id });
           }
+        }
+        for (const op of plan.openings) {
+          const w = plan.walls.find((x) => x.id === op.wallId);
+          if (!w) continue;
+          const g = getOpeningWorldGeometry(op, w);
+          if (inside(g.cx, g.cy)) collected.push({ kind: 'opening', id: op.id });
+        }
+        for (const l of plan.labels) {
+          if (inside(l.x, l.y)) collected.push({ kind: 'label', id: l.id });
+        }
+        for (const d of plan.dimensions) {
+          if (inside((d.x1 + d.x2) / 2, (d.y1 + d.y2) / 2)) {
+            collected.push({ kind: 'dimension', id: d.id });
+          }
+        }
+        if (e.ctrlKey || e.metaKey) {
+          const merged = [...selection];
+          for (const item of collected) {
+            if (!merged.some((s) => s.kind === item.kind && s.id === item.id)) {
+              merged.push(item);
+            }
+          }
+          onSelect(merged);
+        } else {
+          onSelect(collected);
         }
       }
       setMarqueeBox(null);

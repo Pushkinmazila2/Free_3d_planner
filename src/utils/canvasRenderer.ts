@@ -4,6 +4,7 @@ import {
   FurnitureItem,
   LayerVisibility,
   Point,
+  SelectionItem,
   SelectionTarget,
 } from '../types/cad';
 import {
@@ -25,7 +26,7 @@ export interface RenderOptions {
   plan: FloorPlanState;
   rooms: DetectedRoom[];
   layers: LayerVisibility;
-  selection: SelectionTarget;
+  selection: SelectionItem[];
   hovered?: SelectionTarget;
   marqueeBox?: { start: Point; end: Point } | null;
   clearanceRays?: ClearanceRay[];
@@ -57,6 +58,8 @@ function drawFurnitureSymbol(
   const hd = f.depth / 2;
   const fill = isSelected
     ? 'rgba(56, 189, 248, 0.25)'
+    : f.color
+    ? `${f.color}cc`
     : theme === 'blueprint'
     ? 'rgba(30, 41, 59, 0.78)'
     : '#f8fafc';
@@ -70,7 +73,7 @@ function drawFurnitureSymbol(
   ctx.strokeStyle = stroke;
   ctx.lineWidth = isSelected ? 32 : 20;
 
-  if (f.symbol === 'table_round') {
+  if (f.symbol === 'table_round' || f.symbol === 'custom_round') {
     ctx.beginPath();
     ctx.ellipse(0, 0, hw, hd, 0, 0, Math.PI * 2);
     ctx.fill();
@@ -257,18 +260,20 @@ export function renderFloorPlan2D(opts: RenderOptions) {
     }
   }
 
+  const hasSel = (kind: SelectionItem['kind'], id: string) =>
+    selection.some((s) => s.kind === kind && s.id === id);
+
   // 4. Furniture
   if (layers.furniture) {
     for (const f of plan.furniture) {
-      const isSelected = selection?.kind === 'furniture' && selection.id === f.id;
-      drawFurnitureSymbol(ctx, f, isSelected, theme);
+      drawFurnitureSymbol(ctx, f, hasSel('furniture', f.id), theme);
     }
   }
 
   // 5. Walls
   ctx.lineCap = 'square';
   for (const w of plan.walls) {
-    const isSelected = selection?.kind === 'wall' && selection.id === w.id;
+    const isSelected = hasSel('wall', w.id);
     ctx.strokeStyle = isSelected
       ? '#38bdf8'
       : isDark
@@ -298,7 +303,7 @@ export function renderFloorPlan2D(opts: RenderOptions) {
     const wall = plan.walls.find((w) => w.id === op.wallId);
     if (!wall) continue;
     const g = getOpeningWorldGeometry(op, wall);
-    const isSelected = selection?.kind === 'opening' && selection.id === op.id;
+    const isSelected = hasSel('opening', op.id);
 
     // Clear wall
     ctx.strokeStyle = isDark ? '#070b14' : '#ffffff';
@@ -364,7 +369,7 @@ export function renderFloorPlan2D(opts: RenderOptions) {
     for (const d of plan.dimensions) {
       const len = wallLength(d);
       if (len < 1) continue;
-      const isSelected = selection?.kind === 'dimension' && selection.id === d.id;
+      const isSelected = hasSel('dimension', d.id);
       const ux = (d.x2 - d.x1) / len;
       const uy = (d.y2 - d.y1) / len;
       const nx = -uy;
@@ -413,7 +418,7 @@ export function renderFloorPlan2D(opts: RenderOptions) {
   // 8. Labels
   if (layers.labels) {
     for (const l of plan.labels) {
-      const isSelected = selection?.kind === 'label' && selection.id === l.id;
+      const isSelected = hasSel('label', l.id);
       ctx.fillStyle = isSelected ? '#38bdf8' : isDark ? '#f1f5f9' : '#0f172a';
       ctx.font = '700 220px Inter, sans-serif';
       ctx.textAlign = 'center';
@@ -662,10 +667,12 @@ export function renderFloorPlan2D(opts: RenderOptions) {
     ctx.restore();
   };
 
-  if (hovered && (!selection || hovered.id !== selection.id)) {
+  if (hovered && !hasSel(hovered.kind, hovered.id)) {
     drawSelectionHandles(hovered, true);
   }
-  drawSelectionHandles(selection, false);
+  for (const item of selection) {
+    drawSelectionHandles(item, false);
+  }
 
   // 13. Marquee selection box
   if (marqueeBox) {

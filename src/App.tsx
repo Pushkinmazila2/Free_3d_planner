@@ -5,6 +5,7 @@ import {
   ChevronDown,
   ChevronRight,
   Compass,
+  Copy,
   DoorOpen,
   Download,
   Eraser,
@@ -15,25 +16,34 @@ import {
   Maximize2,
   MousePointer,
   PenTool,
+  Plus,
   Redo2,
+  RotateCw,
   Ruler,
+  Sparkles,
   Square,
   Trash2,
   Type,
   Undo2,
   Upload,
+  X,
 } from 'lucide-react';
 import {
   FloorPlanState,
   LayerVisibility,
   Point,
-  SelectionTarget,
+  SelectionItem,
   ToolType,
   UnitSystem,
   ViewMode,
 } from './types/cad';
 import { SAMPLE_APARTMENT } from './data/sampleApartment';
 import { FURNITURE_CATALOG, FurnitureCatalogEntry } from './data/furnitureCatalog';
+import {
+  EXTERNAL_AI_OBJECT_PROMPT,
+  parseCustomObjectJson,
+  ParsedCustomObject,
+} from './utils/customObjectParser';
 import {
   detectRooms,
   formatArea,
@@ -78,9 +88,23 @@ export function App() {
 
   const [tool, setTool] = useState<ToolType>('select');
   const [viewMode, setViewMode] = useState<ViewMode>('split');
-  const [selection, setSelection] = useState<SelectionTarget>(null);
+  const [selection, setSelection] = useState<SelectionItem[]>([]);
+  const [customObjects, setCustomObjects] = useState<ParsedCustomObject[]>(() => {
+    try {
+      const saved = localStorage.getItem('plandraft_custom_objects');
+      return saved ? (JSON.parse(saved) as ParsedCustomObject[]) : [];
+    } catch {
+      return [];
+    }
+  });
   const [selectedFurnitureTemplate, setSelectedFurnitureTemplate] =
     useState<FurnitureCatalogEntry>(FURNITURE_CATALOG[0]);
+  const [customModalOpen, setCustomModalOpen] = useState(false);
+  const [customJsonInput, setCustomJsonInput] = useState('');
+  const [customJsonError, setCustomJsonError] = useState<string | null>(null);
+  const [roomCheckedIds, setRoomCheckedIds] = useState<string[]>([]);
+  const [bulkScaleW, setBulkScaleW] = useState<string>('');
+  const [bulkScaleD, setBulkScaleD] = useState<string>('');
 
   const [snapGrid, setSnapGrid] = useState(true);
   const [snapEndpoints, setSnapEndpoints] = useState(true);
@@ -153,6 +177,27 @@ export function App() {
     [rooms]
   );
 
+  const deleteSelectionItems = useCallback(
+    (items: SelectionItem[]) => {
+      if (items.length === 0) return;
+      const wallIds = new Set(items.filter((i) => i.kind === 'wall').map((i) => i.id));
+      const openingIds = new Set(items.filter((i) => i.kind === 'opening').map((i) => i.id));
+      const furnIds = new Set(items.filter((i) => i.kind === 'furniture').map((i) => i.id));
+      const dimIds = new Set(items.filter((i) => i.kind === 'dimension').map((i) => i.id));
+      const labelIds = new Set(items.filter((i) => i.kind === 'label').map((i) => i.id));
+      updatePlan((prev) => ({
+        ...prev,
+        walls: prev.walls.filter((w) => !wallIds.has(w.id)),
+        openings: prev.openings.filter((o) => !openingIds.has(o.id) && !wallIds.has(o.wallId)),
+        furniture: prev.furniture.filter((f) => !furnIds.has(f.id)),
+        dimensions: prev.dimensions.filter((d) => !dimIds.has(d.id)),
+        labels: prev.labels.filter((l) => !labelIds.has(l.id)),
+      }));
+      setSelection([]);
+    },
+    [updatePlan]
+  );
+
   // Global keyboard shortcuts
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -165,32 +210,14 @@ export function App() {
         e.preventDefault();
         redo();
       } else if (e.key === 'Delete' || e.key === 'Backspace') {
-        if (selection && tool === 'select') {
-          updatePlan((prev) => {
-            if (selection.kind === 'wall') {
-              return {
-                ...prev,
-                walls: prev.walls.filter((w) => w.id !== selection.id),
-                openings: prev.openings.filter((o) => o.wallId !== selection.id),
-              };
-            }
-            if (selection.kind === 'opening')
-              return { ...prev, openings: prev.openings.filter((o) => o.id !== selection.id) };
-            if (selection.kind === 'furniture')
-              return { ...prev, furniture: prev.furniture.filter((f) => f.id !== selection.id) };
-            if (selection.kind === 'dimension')
-              return { ...prev, dimensions: prev.dimensions.filter((d) => d.id !== selection.id) };
-            if (selection.kind === 'label')
-              return { ...prev, labels: prev.labels.filter((l) => l.id !== selection.id) };
-            return prev;
-          });
-          setSelection(null);
+        if (selection.length > 0 && tool === 'select') {
+          deleteSelectionItems(selection);
         }
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [undo, redo, selection, tool, updatePlan]);
+  }, [undo, redo, selection, tool, deleteSelectionItems]);
 
   // Fit view to plan
   const fitToView = useCallback(() => {
@@ -353,24 +380,47 @@ export function App() {
     setTool('select');
   };
 
-  // Selected entity references for inspector
+  // Selected entity references for inspector (single selection)
+  const singleSel = selection.length === 1 ? selection[0] : null;
   const selectedWall =
-    selection?.kind === 'wall' ? plan.walls.find((w) => w.id === selection.id) : undefined;
+    singleSel?.kind === 'wall' ? plan.walls.find((w) => w.id === singleSel.id) : undefined;
   const selectedOpening =
-    selection?.kind === 'opening' ? plan.openings.find((o) => o.id === selection.id) : undefined;
+    singleSel?.kind === 'opening' ? plan.openings.find((o) => o.id === singleSel.id) : undefined;
   const selectedFurniture =
-    selection?.kind === 'furniture' ? plan.furniture.find((f) => f.id === selection.id) : undefined;
+    singleSel?.kind === 'furniture' ? plan.furniture.find((f) => f.id === singleSel.id) : undefined;
   const selectedLabel =
-    selection?.kind === 'label' ? plan.labels.find((l) => l.id === selection.id) : undefined;
+    singleSel?.kind === 'label' ? plan.labels.find((l) => l.id === singleSel.id) : undefined;
+
+  const allCatalogItems = useMemo(
+    () => [...customObjects, ...FURNITURE_CATALOG],
+    [customObjects]
+  );
 
   const furnitureCategories = useMemo(() => {
     const map = new Map<string, FurnitureCatalogEntry[]>();
-    for (const item of FURNITURE_CATALOG) {
+    for (const item of allCatalogItems) {
       if (!map.has(item.category)) map.set(item.category, []);
       map.get(item.category)!.push(item);
     }
     return Array.from(map.entries());
-  }, []);
+  }, [allCatalogItems]);
+
+  const handleAddCustomObjects = () => {
+    try {
+      setCustomJsonError(null);
+      const parsed = parseCustomObjectJson(customJsonInput);
+      const nextCustom = [...parsed, ...customObjects];
+      setCustomObjects(nextCustom);
+      localStorage.setItem('plandraft_custom_objects', JSON.stringify(nextCustom));
+      setSelectedFurnitureTemplate(parsed[0]);
+      setTool('furniture');
+      setCustomJsonInput('');
+      setCustomModalOpen(false);
+      notify(`Добавлено объектов: ${parsed.length} (в «Мои объекты»)`);
+    } catch (err) {
+      setCustomJsonError(err instanceof Error ? err.message : 'Некорректный JSON');
+    }
+  };
 
   return (
     <div className="app-shell">
@@ -453,7 +503,7 @@ export function App() {
             className="btn"
             onClick={() => {
               updatePlan(() => SAMPLE_APARTMENT);
-              setSelection(null);
+              setSelection([]);
               notify('Загружен образец Евро-2к');
             }}
           >
@@ -463,12 +513,22 @@ export function App() {
             className="btn"
             onClick={() => {
               updatePlan(() => EMPTY_PLAN);
-              setSelection(null);
+              setSelection([]);
               notify('Холст очищен');
             }}
             title="Новый пустой план"
           >
             <FilePlus size={14} /> Новый
+          </button>
+          <button
+            className="btn"
+            onClick={() => {
+              setCustomJsonError(null);
+              setCustomModalOpen(true);
+            }}
+            title="Создать свой объект через внешний ИИ (JSON)"
+          >
+            <Sparkles size={14} /> Свой объект
           </button>
 
           {/* Import Dropdown */}
@@ -596,18 +656,30 @@ export function App() {
           <aside className="furniture-drawer">
             <div className="drawer-header">
               <span>Библиотека объектов</span>
-              <span style={{ color: 'var(--text-muted)', fontSize: 11 }}>{FURNITURE_CATALOG.length}</span>
+              <button
+                className="btn btn-icon"
+                onClick={() => {
+                  setCustomJsonError(null);
+                  setCustomModalOpen(true);
+                }}
+                title="Добавить свой объект через ИИ (JSON)"
+              >
+                <Plus size={13} /> Свой
+              </button>
             </div>
             <div className="drawer-scroll">
               {furnitureCategories.map(([cat, items]) => (
                 <div key={cat}>
                   <div className="cat-title">{cat}</div>
                   <div className="furn-grid">
-                    {items.map((item) => (
+                    {items.map((item, idx) => (
                       <button
-                        key={item.symbol}
+                        key={`${item.symbol}_${item.label}_${idx}`}
                         className={`furn-card ${
-                          selectedFurnitureTemplate.symbol === item.symbol ? 'active' : ''
+                          selectedFurnitureTemplate.label === item.label &&
+                          selectedFurnitureTemplate.symbol === item.symbol
+                            ? 'active'
+                            : ''
                         }`}
                         onClick={() => setSelectedFurnitureTemplate(item)}
                       >
@@ -665,40 +737,51 @@ export function App() {
           {/* Selected Element */}
           <div className="inspector-section">
             <div className="inspector-title">
-              <span>Свойства</span>
-              {selection && (
+              <span>Свойства {selection.length > 1 ? `(${selection.length})` : ''}</span>
+              {selection.length > 0 && (
                 <button
                   className="btn btn-danger btn-icon"
-                  onClick={() => {
-                    updatePlan((prev) => {
-                      if (selection.kind === 'wall')
-                        return {
-                          ...prev,
-                          walls: prev.walls.filter((w) => w.id !== selection.id),
-                          openings: prev.openings.filter((o) => o.wallId !== selection.id),
-                        };
-                      if (selection.kind === 'opening')
-                        return { ...prev, openings: prev.openings.filter((o) => o.id !== selection.id) };
-                      if (selection.kind === 'furniture')
-                        return { ...prev, furniture: prev.furniture.filter((f) => f.id !== selection.id) };
-                      if (selection.kind === 'dimension')
-                        return { ...prev, dimensions: prev.dimensions.filter((d) => d.id !== selection.id) };
-                      if (selection.kind === 'label')
-                        return { ...prev, labels: prev.labels.filter((l) => l.id !== selection.id) };
-                      return prev;
-                    });
-                    setSelection(null);
-                  }}
-                  title="Удалить элемент"
+                  onClick={() => deleteSelectionItems(selection)}
+                  title="Удалить выбранное"
                 >
                   <Trash2 size={13} />
                 </button>
               )}
             </div>
 
-            {!selection && (
+            {selection.length === 0 && (
               <div style={{ color: 'var(--text-muted)', fontSize: 12 }}>
-                Выберите стену, дверь, окно или мебель на плане для редактирования параметров.
+                Кликните или обведите рамкой объекты. Ctrl+клик — мультивыделение.
+              </div>
+            )}
+
+            {selection.length > 1 && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
+                  Выбрано объектов: <strong style={{ color: 'var(--accent)' }}>{selection.length}</strong>
+                </div>
+                {selection.some((s) => s.kind === 'furniture') && (
+                  <button
+                    className="btn"
+                    onClick={() => {
+                      const ids = new Set(selection.filter((s) => s.kind === 'furniture').map((s) => s.id));
+                      updatePlan((p) => ({
+                        ...p,
+                        furniture: p.furniture.map((f) =>
+                          ids.has(f.id) ? { ...f, rotation: (f.rotation + 90) % 360 } : f
+                        ),
+                      }));
+                    }}
+                  >
+                    <RotateCw size={13} /> Повернуть мебель на 90°
+                  </button>
+                )}
+                <button
+                  className="btn btn-danger"
+                  onClick={() => deleteSelectionItems(selection)}
+                >
+                  <Trash2 size={13} /> Удалить все ({selection.length})
+                </button>
               </div>
             )}
 
@@ -1052,24 +1135,163 @@ export function App() {
                         {items.length === 0 ? (
                           <div className="room-empty">Нет объектов внутри</div>
                         ) : (
-                          items.map((item) => (
-                            <button
-                              key={item.id}
-                              type="button"
-                              className={`room-item-btn ${
-                                selection?.kind === 'furniture' && selection.id === item.id ? 'active' : ''
-                              }`}
-                              onClick={() => {
-                                setTool('select');
-                                setSelection({ kind: 'furniture', id: item.id });
-                              }}
-                            >
-                              <span>{item.label}</span>
-                              <span className="mono" style={{ color: 'var(--text-muted)', fontSize: 11 }}>
-                                {item.width / 10}×{item.depth / 10} см
-                              </span>
-                            </button>
-                          ))
+                          <>
+                            <div className="room-bulk-bar">
+                              <button
+                                type="button"
+                                className="btn"
+                                style={{ height: 24, padding: '0 6px', fontSize: 11 }}
+                                onClick={() => {
+                                  const allChecked = items.every((i) => roomCheckedIds.includes(i.id));
+                                  if (allChecked) {
+                                    setRoomCheckedIds((prev) => prev.filter((id) => !items.some((i) => i.id === id)));
+                                  } else {
+                                    setRoomCheckedIds((prev) => Array.from(new Set([...prev, ...items.map((i) => i.id)])));
+                                    setSelection(items.map((i) => ({ kind: 'furniture', id: i.id })));
+                                  }
+                                }}
+                              >
+                                {items.every((i) => roomCheckedIds.includes(i.id)) ? 'Снять все' : 'Выбрать все'}
+                              </button>
+
+                              {(() => {
+                                const targetIds = items
+                                  .filter((i) => roomCheckedIds.includes(i.id))
+                                  .map((i) => i.id);
+                                const activeIds = targetIds.length > 0 ? targetIds : items.map((i) => i.id);
+                                return (
+                                  <>
+                                    <button
+                                      type="button"
+                                      className="btn btn-icon"
+                                      style={{ height: 24 }}
+                                      title="Повернуть отмеченные (или все) на 90°"
+                                      onClick={() => {
+                                        const set = new Set(activeIds);
+                                        updatePlan((p) => ({
+                                          ...p,
+                                          furniture: p.furniture.map((f) =>
+                                            set.has(f.id) ? { ...f, rotation: (f.rotation + 90) % 360 } : f
+                                          ),
+                                        }));
+                                      }}
+                                    >
+                                      <RotateCw size={12} />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="btn btn-danger btn-icon"
+                                      style={{ height: 24 }}
+                                      title="Удалить отмеченные (или все в комнате)"
+                                      onClick={() => {
+                                        const set = new Set(activeIds);
+                                        updatePlan((p) => ({
+                                          ...p,
+                                          furniture: p.furniture.filter((f) => !set.has(f.id)),
+                                        }));
+                                        setRoomCheckedIds((prev) => prev.filter((id) => !set.has(id)));
+                                        setSelection((prev) => prev.filter((s) => !(s.kind === 'furniture' && set.has(s.id))));
+                                      }}
+                                    >
+                                      <Trash2 size={12} />
+                                    </button>
+                                  </>
+                                );
+                              })()}
+                            </div>
+
+                            <div className="room-bulk-resize">
+                              <input
+                                className="field-input"
+                                style={{ width: 62, height: 24, fontSize: 11 }}
+                                type="number"
+                                placeholder="Ш мм"
+                                value={bulkScaleW}
+                                onChange={(e) => setBulkScaleW(e.target.value)}
+                              />
+                              <input
+                                className="field-input"
+                                style={{ width: 62, height: 24, fontSize: 11 }}
+                                type="number"
+                                placeholder="Г мм"
+                                value={bulkScaleD}
+                                onChange={(e) => setBulkScaleD(e.target.value)}
+                              />
+                              <button
+                                type="button"
+                                className="btn"
+                                style={{ height: 24, padding: '0 7px', fontSize: 11 }}
+                                onClick={() => {
+                                  const wVal = Number(bulkScaleW);
+                                  const dVal = Number(bulkScaleD);
+                                  if (!wVal && !dVal) return;
+                                  const checkedInRoom = items.filter((i) => roomCheckedIds.includes(i.id));
+                                  const set = new Set(
+                                    (checkedInRoom.length > 0 ? checkedInRoom : items).map((i) => i.id)
+                                  );
+                                  updatePlan((p) => ({
+                                    ...p,
+                                    furniture: p.furniture.map((f) =>
+                                      set.has(f.id)
+                                        ? {
+                                            ...f,
+                                            width: wVal >= 100 ? wVal : f.width,
+                                            depth: dVal >= 100 ? dVal : f.depth,
+                                          }
+                                        : f
+                                    ),
+                                  }));
+                                }}
+                              >
+                                Применить
+                              </button>
+                            </div>
+
+                            {items.map((item) => {
+                              const checked = roomCheckedIds.includes(item.id);
+                              const isSel = selection.some((s) => s.kind === 'furniture' && s.id === item.id);
+                              return (
+                                <div
+                                  key={item.id}
+                                  className={`room-item-btn ${isSel ? 'active' : ''}`}
+                                >
+                                  <label style={{ display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer', flex: 1 }}>
+                                    <input
+                                      type="checkbox"
+                                      checked={checked}
+                                      onChange={(e) => {
+                                        if (e.target.checked) {
+                                          setRoomCheckedIds((prev) => [...prev, item.id]);
+                                        } else {
+                                          setRoomCheckedIds((prev) => prev.filter((id) => id !== item.id));
+                                        }
+                                      }}
+                                    />
+                                    <span
+                                      onClick={(e) => {
+                                        e.preventDefault();
+                                        setTool('select');
+                                        if (e.ctrlKey || e.metaKey) {
+                                          setSelection((prev) =>
+                                            prev.some((s) => s.kind === 'furniture' && s.id === item.id)
+                                              ? prev.filter((s) => !(s.kind === 'furniture' && s.id === item.id))
+                                              : [...prev, { kind: 'furniture', id: item.id }]
+                                          );
+                                        } else {
+                                          setSelection([{ kind: 'furniture', id: item.id }]);
+                                        }
+                                      }}
+                                    >
+                                      {item.label}
+                                    </span>
+                                  </label>
+                                  <span className="mono" style={{ color: 'var(--text-muted)', fontSize: 11 }}>
+                                    {item.width / 10}×{item.depth / 10} см
+                                  </span>
+                                </div>
+                              );
+                            })}
+                          </>
                         )}
                       </div>
                     )}
@@ -1080,6 +1302,64 @@ export function App() {
           </div>
         </aside>
       </div>
+
+      {/* Custom AI Object Modal */}
+      {customModalOpen && (
+        <div className="modal-backdrop" onClick={() => setCustomModalOpen(false)}>
+          <div className="modal-card" style={{ width: 560 }} onClick={(e) => e.stopPropagation()}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <div className="modal-title">Добавить свой объект через внешний ИИ (JSON)</div>
+              <button className="btn btn-icon" onClick={() => setCustomModalOpen(false)}>
+                <X size={14} />
+              </button>
+            </div>
+
+            <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
+              1. Скопируйте промпт на английском и отправьте его во внешний ИИ (ChatGPT / Claude / Gemini) вместе с картинкой или ссылкой на товар:
+            </div>
+            <textarea
+              readOnly
+              className="field-input"
+              style={{ width: '100%', height: 145, padding: 8, fontFamily: 'monospace', fontSize: 11, resize: 'vertical' }}
+              value={EXTERNAL_AI_OBJECT_PROMPT}
+            />
+            <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+              <button
+                className="btn"
+                onClick={() => {
+                  navigator.clipboard?.writeText(EXTERNAL_AI_OBJECT_PROMPT);
+                  notify('Промпт скопирован в буфер обмена');
+                }}
+              >
+                <Copy size={13} /> Копировать промпт
+              </button>
+            </div>
+
+            <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
+              2. Вставьте полученный JSON от ИИ сюда:
+            </div>
+            <textarea
+              className="field-input"
+              style={{ width: '100%', height: 115, padding: 8, fontFamily: 'monospace', fontSize: 11, resize: 'vertical' }}
+              placeholder='{"name": "IKEA Billy Bookcase", "widthMm": 800, "depthMm": 280, "heightMm": 2020, "shape": "rect", "color": "#d6d3d1"}'
+              value={customJsonInput}
+              onChange={(e) => setCustomJsonInput(e.target.value)}
+            />
+            {customJsonError && (
+              <div style={{ color: 'var(--danger)', fontSize: 12 }}>{customJsonError}</div>
+            )}
+
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+              <button className="btn" onClick={() => setCustomModalOpen(false)}>
+                Отмена
+              </button>
+              <button className="btn btn-accent" onClick={handleAddCustomObjects}>
+                <Plus size={14} /> Добавить объект в библиотеку
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Bottom Status Bar */}
       <footer className="statusbar">

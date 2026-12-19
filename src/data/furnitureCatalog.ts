@@ -3,10 +3,11 @@ import { FurnitureSymbolType } from '../types/cad';
 export interface FurnitureCatalogEntry {
   symbol: FurnitureSymbolType;
   label: string;
-  category: 'Спальня' | 'Гостиная' | 'Кухня' | 'Санузел' | 'Хранение и офис';
+  category: 'Спальня' | 'Гостиная' | 'Кухня' | 'Санузел' | 'Хранение и офис' | 'Мои объекты';
   width: number; // mm
   depth: number; // mm
   height: number; // mm
+  color?: string;
 }
 
 export const FURNITURE_CATALOG: FurnitureCatalogEntry[] = [
