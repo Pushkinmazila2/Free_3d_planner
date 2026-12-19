@@ -251,53 +251,6 @@ function drawFurnitureSymbol(
   ctx.fillText(f.label, 0, 0, f.width * 0.9);
 
   ctx.restore();
-
-  // 14. GOST 21.1101 Sheet Border & Title Block (screen-space overlay)
-  if (gostMode && width > 360 && height > 200) {
-    ctx.save();
-    const padL = 22;
-    const pad = 10;
-    ctx.strokeStyle = '#0f172a';
-    ctx.lineWidth = 2;
-    ctx.strokeRect(padL, pad, width - padL - pad, height - pad * 2);
-
-    // Title block (bottom-right)
-    const tbW = 290;
-    const tbH = 74;
-    const tbX = width - pad - tbW;
-    const tbY = height - pad - tbH;
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.94)';
-    ctx.fillRect(tbX, tbY, tbW, tbH);
-    ctx.lineWidth = 1.5;
-    ctx.strokeRect(tbX, tbY, tbW, tbH);
-
-    // Internal grid lines of GOST title block
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.moveTo(tbX, tbY + 26);
-    ctx.lineTo(tbX + tbW, tbY + 26);
-    ctx.moveTo(tbX, tbY + 50);
-    ctx.lineTo(tbX + tbW, tbY + 50);
-    ctx.moveTo(tbX + 190, tbY + 26);
-    ctx.lineTo(tbX + 190, tbY + tbH);
-    ctx.stroke();
-
-    ctx.fillStyle = '#0f172a';
-    ctx.font = 'bold 12px sans-serif';
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(plan.name, tbX + 8, tbY + 13, tbW - 16);
-
-    ctx.font = '11px sans-serif';
-    const totalArea = rooms.reduce((s, r) => s + r.areaSqM, 0);
-    ctx.fillText(`План этажа • S = ${totalArea.toFixed(2)} м²`, tbX + 8, tbY + 38, 176);
-    ctx.fillText(`ГОСТ 21.501-2018`, tbX + 8, tbY + 62, 176);
-
-    ctx.textAlign = 'center';
-    ctx.fillText(`М 1:${Math.max(10, Math.round(1 / zoom / 3.78))}`, tbX + 240, tbY + 38);
-    ctx.fillText(`Лист 1`, tbX + 240, tbY + 62);
-    ctx.restore();
-  }
 }
 
 export function renderFloorPlan2D(opts: RenderOptions) {
