@@ -1,5 +1,6 @@
 import { FurnitureCatalogEntry } from '../data/furnitureCatalog';
-import { ObjectPart } from '../types/cad';
+import { DrillHole, ObjectPart } from '../types/cad';
+import { uid } from './geometry';
 
 export const EXTERNAL_AI_OBJECT_PROMPT = `Analyze the image or product URL I provide and extract its real-world physical dimensions, shape, structure, and price (if visible/listed) for a 2D/3D apartment floor plan CAD editor.
 Convert all dimensions to integer millimeters (mm). If exact dimensions are not explicitly listed, estimate realistic standard dimensions in mm.
@@ -39,10 +40,37 @@ Return ONLY valid JSON matching:
   "currency": "RUB"
 }`;
 
+export const CABINET_AI_PROMPT = `Design a detailed kitchen cabinet or modular furniture assembly for a 3D CAD Object Editor, including all structural panels ("parts") and screw/hinge/dowel drilling holes ("holes") in millimeters (mm).
+
+Return ONLY valid JSON matching this schema:
+{
+  "type": "object",
+  "name": "Kitchen Base Cabinet 600",
+  "category": "Кухня",
+  "color": "#cbd5e1",
+  "price": 12500,
+  "currency": "RUB",
+  "parts": [
+    { "shape": "rect", "offsetX": 0, "offsetY": 0, "offsetZ": 100, "widthMm": 600, "depthMm": 560, "heightMm": 16, "color": "#e2e8f0" },
+    { "shape": "rect", "offsetX": -292, "offsetY": 0, "offsetZ": 116, "widthMm": 16, "depthMm": 560, "heightMm": 720, "color": "#e2e8f0" },
+    { "shape": "rect", "offsetX": 292, "offsetY": 0, "offsetZ": 116, "widthMm": 16, "depthMm": 560, "heightMm": 720, "color": "#e2e8f0" }
+  ],
+  "holes": [
+    { "x": -292, "y": -200, "z": 108, "diameterMm": 7, "depthMm": 50, "axis": "x", "label": "Конфирмат 7x50" },
+    { "x": -284, "y": 260, "z": 220, "diameterMm": 35, "depthMm": 12, "axis": "x", "label": "Петля Ø35" }
+  ]
+}
+
+Rules:
+- All coordinates and dimensions are in integer millimeters (mm).
+- "offsetZ" and "z" are heights from the floor (0 = floor).
+- "axis" for holes is "x", "y", or "z".`;
+
 export interface ParsedCustomObject extends FurnitureCatalogEntry {
   kind?: 'object' | 'led';
   color?: string;
   parts?: ObjectPart[];
+  holes?: DrillHole[];
   price?: number;
   currency?: string;
   // LED-specific fields when kind === 'led'
@@ -198,6 +226,28 @@ export function parseCustomObjectJson(raw: string): ParsedCustomObject[] {
         ? obj.category.trim().slice(0, 40)
         : 'Мои объекты';
 
+    let holes: DrillHole[] | undefined;
+    if (Array.isArray(obj.holes) && obj.holes.length > 0) {
+      const parsedHoles: DrillHole[] = [];
+      for (const h of obj.holes) {
+        if (!h || typeof h !== 'object') continue;
+        const ho = h as Record<string, unknown>;
+        const axisRaw = String(ho.axis || 'z').toLowerCase();
+        const axis: 'x' | 'y' | 'z' = axisRaw === 'x' ? 'x' : axisRaw === 'y' ? 'y' : 'z';
+        parsedHoles.push({
+          id: uid('hole'),
+          x: clampInt(ho.x, -5000, 5000, 0),
+          y: clampInt(ho.y, -5000, 5000, 0),
+          z: clampInt(ho.z, 0, 5000, 100),
+          diameterMm: clampInt(ho.diameterMm ?? ho.diameter, 2, 100, 7),
+          depthMm: clampInt(ho.depthMm ?? ho.depth, 2, 200, 16),
+          axis,
+          label: typeof ho.label === 'string' ? ho.label.slice(0, 32) : undefined,
+        });
+      }
+      if (parsedHoles.length > 0) holes = parsedHoles;
+    }
+
     results.push({
       kind: 'object',
       symbol: shape,
@@ -208,6 +258,7 @@ export function parseCustomObjectJson(raw: string): ParsedCustomObject[] {
       height,
       color: mainColor,
       parts,
+      holes,
       price,
       currency,
     });

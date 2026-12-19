@@ -1,4 +1,4 @@
-import { FurnitureSymbolType, ObjectPart } from '../types/cad';
+import { DrillHole, FurnitureSymbolType, ObjectPart } from '../types/cad';
 
 export const FURNITURE_CATEGORIES = [
   'Спальня',
@@ -24,6 +24,7 @@ export interface FurnitureCatalogEntry {
   elevationMm?: number; // default height from floor in mm
   color?: string;
   parts?: ObjectPart[];
+  holes?: DrillHole[];
   price?: number;
   currency?: string;
 }

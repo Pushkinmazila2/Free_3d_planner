@@ -100,6 +100,17 @@ export interface ObjectPart {
   color?: string;
 }
 
+export interface DrillHole {
+  id: string;
+  x: number; // mm relative to object center
+  y: number; // mm relative to object center
+  z: number; // mm height from floor
+  diameterMm: number; // e.g. 5, 8, 15, 35
+  depthMm: number; // e.g. 12, 16, 30
+  axis: 'x' | 'y' | 'z';
+  label?: string;
+}
+
 export interface FurnitureItem {
   id: string;
   symbol: FurnitureSymbolType;
@@ -113,6 +124,7 @@ export interface FurnitureItem {
   elevationMm?: number; // height from floor in mm
   color?: string;
   parts?: ObjectPart[];
+  holes?: DrillHole[];
   price?: number;
   currency?: string;
   comment?: string;

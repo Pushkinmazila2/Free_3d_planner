@@ -670,6 +670,7 @@ export const Canvas2D: React.FC<Canvas2DProps> = ({
             rotation: 0,
             color: selectedFurnitureTemplate.color,
             parts: selectedFurnitureTemplate.parts,
+            holes: selectedFurnitureTemplate.holes,
             price: selectedFurnitureTemplate.price,
             currency: selectedFurnitureTemplate.currency,
           },

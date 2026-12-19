@@ -1,0 +1,723 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import * as THREE from 'three';
+import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { Copy, Eye, Layers, Plus, Save, Sparkles, Trash2, Wrench, X } from 'lucide-react';
+import { DrillHole, ObjectPart } from '../types/cad';
+import { FURNITURE_CATEGORIES } from '../data/furnitureCatalog';
+import {
+  CABINET_AI_PROMPT,
+  parseCustomObjectJson,
+  ParsedCustomObject,
+} from '../utils/customObjectParser';
+import { uid } from '../utils/geometry';
+
+interface ObjectEditorModalProps {
+  initialObject?: ParsedCustomObject | null;
+  onClose: () => void;
+  onSave: (obj: ParsedCustomObject) => void;
+}
+
+function createKitchenBasePreset(): { parts: ObjectPart[]; holes: DrillHole[] } {
+  // 600 x 560 x 850mm base kitchen cabinet (16mm chipboard + 100mm legs + 18mm facade)
+  const parts: ObjectPart[] = [
+    // Bottom panel (600 x 560 x 16 at Z=100)
+    { shape: 'rect', offsetX: 0, offsetY: 0, offsetZ: 100, width: 600, depth: 560, height: 16, color: '#e2e8f0' },
+    // Left side (16 x 560 x 720 at X=-292, Z=116)
+    { shape: 'rect', offsetX: -292, offsetY: 0, offsetZ: 116, width: 16, depth: 560, height: 720, color: '#e2e8f0' },
+    // Right side (16 x 560 x 720 at X=292, Z=116)
+    { shape: 'rect', offsetX: 292, offsetY: 0, offsetZ: 116, width: 16, depth: 560, height: 720, color: '#e2e8f0' },
+    // Top stretcher front & back
+    { shape: 'rect', offsetX: 0, offsetY: 220, offsetZ: 820, width: 568, depth: 100, height: 16, color: '#cbd5e1' },
+    { shape: 'rect', offsetX: 0, offsetY: -220, offsetZ: 820, width: 568, depth: 100, height: 16, color: '#cbd5e1' },
+    // Middle shelf
+    { shape: 'rect', offsetX: 0, offsetY: -10, offsetZ: 460, width: 568, depth: 500, height: 16, color: '#cbd5e1' },
+    // Back HDF panel
+    { shape: 'rect', offsetX: 0, offsetY: -276, offsetZ: 116, width: 590, depth: 4, height: 720, color: '#94a3b8' },
+    // Front door facade
+    { shape: 'rect', offsetX: 0, offsetY: 290, offsetZ: 104, width: 596, depth: 18, height: 730, color: '#38bdf8' },
+    // 4 legs
+    { shape: 'round', offsetX: -250, offsetY: -230, offsetZ: 0, width: 45, depth: 45, height: 100, color: '#334155' },
+    { shape: 'round', offsetX: 250, offsetY: -230, offsetZ: 0, width: 45, depth: 45, height: 100, color: '#334155' },
+    { shape: 'round', offsetX: -250, offsetY: 230, offsetZ: 0, width: 45, depth: 45, height: 100, color: '#334155' },
+    { shape: 'round', offsetX: 250, offsetY: 230, offsetZ: 0, width: 45, depth: 45, height: 100, color: '#334155' },
+  ];
+
+  const holes: DrillHole[] = [
+    // Confirmat screws into bottom panel
+    { id: uid('h'), x: -292, y: -180, z: 108, diameterMm: 7, depthMm: 50, axis: 'x', label: 'Конфирмат 7×50' },
+    { id: uid('h'), x: -292, y: 180, z: 108, diameterMm: 7, depthMm: 50, axis: 'x', label: 'Конфирмат 7×50' },
+    { id: uid('h'), x: 292, y: -180, z: 108, diameterMm: 7, depthMm: 50, axis: 'x', label: 'Конфирмат 7×50' },
+    { id: uid('h'), x: 292, y: 180, z: 108, diameterMm: 7, depthMm: 50, axis: 'x', label: 'Конфирмат 7×50' },
+    // Hinge cups on facade
+    { id: uid('h'), x: -275, y: 290, z: 210, diameterMm: 35, depthMm: 12, axis: 'y', label: 'Петля Ø35' },
+    { id: uid('h'), x: -275, y: 290, z: 720, diameterMm: 35, depthMm: 12, axis: 'y', label: 'Петля Ø35' },
+  ];
+
+  return { parts, holes };
+}
+
+export const ObjectEditorModal: React.FC<ObjectEditorModalProps> = ({
+  initialObject,
+  onClose,
+  onSave,
+}) => {
+  const defaultPreset = useMemo(() => createKitchenBasePreset(), []);
+
+  const [name, setName] = useState(initialObject?.label || 'Кухонный модуль 600');
+  const [category, setCategory] = useState(initialObject?.category || 'Кухня');
+  const [price, setPrice] = useState<string>(initialObject?.price !== undefined ? String(initialObject.price) : '');
+  const [parts, setParts] = useState<ObjectPart[]>(
+    initialObject?.parts && initialObject.parts.length > 0
+      ? initialObject.parts
+      : initialObject
+      ? [
+          {
+            shape: initialObject.symbol === 'custom_round' ? 'round' : 'rect',
+            offsetX: 0,
+            offsetY: 0,
+            offsetZ: 0,
+            width: initialObject.width,
+            depth: initialObject.depth,
+            height: initialObject.height,
+            color: initialObject.color || '#cbd5e1',
+          },
+        ]
+      : defaultPreset.parts
+  );
+  const [holes, setHoles] = useState<DrillHole[]>(
+    initialObject?.holes && initialObject.holes.length > 0
+      ? initialObject.holes
+      : initialObject
+      ? []
+      : defaultPreset.holes
+  );
+
+  const [tab, setTab] = useState<'parts' | 'holes' | 'ai'>('parts');
+  const [selectedPartIdx, setSelectedPartIdx] = useState<number>(0);
+  const [selectedHoleIdx, setSelectedHoleIdx] = useState<number>(0);
+  const [xray, setXray] = useState<boolean>(true);
+  const [aiJson, setAiJson] = useState('');
+  const [aiError, setAiError] = useState<string | null>(null);
+  const [copiedMsg, setCopiedMsg] = useState(false);
+
+  const viewportRef = useRef<HTMLDivElement>(null);
+  const groupRef = useRef<THREE.Group | null>(null);
+
+  // Initialize isolated 3D Three.js studio
+  useEffect(() => {
+    const container = viewportRef.current;
+    if (!container) return;
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x090d16);
+
+    const rect = container.getBoundingClientRect();
+    const camera = new THREE.PerspectiveCamera(45, Math.max(1, rect.width) / Math.max(1, rect.height), 0.05, 50);
+    camera.position.set(1.25, 1.15, 1.45);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setSize(Math.max(1, rect.width), Math.max(1, rect.height));
+    container.innerHTML = '';
+    container.appendChild(renderer.domElement);
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.target.set(0, 0.45, 0);
+
+    scene.add(new THREE.HemisphereLight(0xf1f5f9, 0x1e293b, 1.0));
+    const dir = new THREE.DirectionalLight(0xffffff, 1.0);
+    dir.position.set(3, 5, 4);
+    scene.add(dir);
+
+    const grid = new THREE.GridHelper(3, 30, 0x38bdf8, 0x1e293b);
+    scene.add(grid);
+
+    const grp = new THREE.Group();
+    scene.add(grp);
+    groupRef.current = grp;
+
+    let animId = 0;
+    const animate = () => {
+      animId = requestAnimationFrame(animate);
+      controls.update();
+      renderer.render(scene, camera);
+    };
+    animate();
+
+    const ro = new ResizeObserver(() => {
+      const r = container.getBoundingClientRect();
+      camera.aspect = Math.max(1, r.width) / Math.max(1, r.height);
+      camera.updateProjectionMatrix();
+      renderer.setSize(Math.max(1, r.width), Math.max(1, r.height));
+    });
+    ro.observe(container);
+
+    return () => {
+      cancelAnimationFrame(animId);
+      ro.disconnect();
+      controls.dispose();
+      renderer.dispose();
+    };
+  }, []);
+
+  // Rebuild 3D parts & drill holes
+  useEffect(() => {
+    const grp = groupRef.current;
+    if (!grp) return;
+    while (grp.children.length > 0) {
+      grp.remove(grp.children[0]);
+    }
+
+    parts.forEach((p, idx) => {
+      const isSel = tab === 'parts' && idx === selectedPartIdx;
+      const w = p.width / 1000;
+      const d = p.depth / 1000;
+      const h = p.height / 1000;
+      const geo =
+        p.shape === 'round'
+          ? new THREE.CylinderGeometry(w / 2, w / 2, h, 24)
+          : new THREE.BoxGeometry(w, h, d);
+      const mat = new THREE.MeshStandardMaterial({
+        color: isSel ? '#38bdf8' : p.color || '#cbd5e1',
+        transparent: xray,
+        opacity: xray ? (isSel ? 0.82 : 0.55) : 1,
+        roughness: 0.7,
+      });
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.position.set(p.offsetX / 1000, (p.offsetZ + p.height / 2) / 1000, p.offsetY / 1000);
+      if (p.rotation) mesh.rotation.y = -(p.rotation * Math.PI) / 180;
+      grp.add(mesh);
+
+      // Subtle wireframe edges for part clarity
+      const edges = new THREE.EdgesGeometry(geo);
+      const line = new THREE.LineSegments(
+        edges,
+        new THREE.LineBasicMaterial({ color: isSel ? 0x7dd3fc : 0x475569 })
+      );
+      line.position.copy(mesh.position);
+      line.rotation.copy(mesh.rotation);
+      grp.add(line);
+    });
+
+    holes.forEach((h, idx) => {
+      const isSel = tab === 'holes' && idx === selectedHoleIdx;
+      const r = Math.max(0.003, h.diameterMm / 2000);
+      const depth = Math.max(0.005, h.depthMm / 1000);
+      const geo = new THREE.CylinderGeometry(r, r, depth, 16);
+      const mat = new THREE.MeshBasicMaterial({ color: isSel ? 0xfacc15 : 0xf43f5e });
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.position.set(h.x / 1000, h.z / 1000, h.y / 1000);
+      if (h.axis === 'x') mesh.rotation.z = Math.PI / 2;
+      else if (h.axis === 'y') mesh.rotation.x = Math.PI / 2;
+      grp.add(mesh);
+    });
+  }, [parts, holes, selectedPartIdx, selectedHoleIdx, tab, xray]);
+
+  const activePart = parts[selectedPartIdx];
+  const activeHole = holes[selectedHoleIdx];
+
+  const handleLoadFromAi = () => {
+    try {
+      setAiError(null);
+      const parsed = parseCustomObjectJson(aiJson);
+      const first = parsed[0];
+      setName(first.label);
+      setCategory(first.category);
+      if (first.price !== undefined) setPrice(String(first.price));
+      if (first.parts && first.parts.length > 0) {
+        setParts(first.parts);
+      } else {
+        setParts([
+          {
+            shape: first.symbol === 'custom_round' ? 'round' : 'rect',
+            offsetX: 0,
+            offsetY: 0,
+            offsetZ: 0,
+            width: first.width,
+            depth: first.depth,
+            height: first.height,
+            color: first.color || '#cbd5e1',
+          },
+        ]);
+      }
+      setHoles(first.holes || []);
+      setSelectedPartIdx(0);
+      setSelectedHoleIdx(0);
+      setTab('parts');
+      setAiJson('');
+    } catch (err) {
+      setAiError(err instanceof Error ? err.message : 'Ошибка парсинга JSON');
+    }
+  };
+
+  const handleSave = () => {
+    if (parts.length === 0) return;
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity, maxZ = 0;
+    for (const pt of parts) {
+      minX = Math.min(minX, pt.offsetX - pt.width / 2);
+      maxX = Math.max(maxX, pt.offsetX + pt.width / 2);
+      minY = Math.min(minY, pt.offsetY - pt.depth / 2);
+      maxY = Math.max(maxY, pt.offsetY + pt.depth / 2);
+      maxZ = Math.max(maxZ, pt.offsetZ + pt.height);
+    }
+    const numericPrice = price.trim() === '' ? undefined : Math.max(0, Number(price) || 0);
+    onSave({
+      kind: 'object',
+      symbol: 'custom_rect',
+      label: name.trim() || 'Свой модуль',
+      category,
+      width: Math.max(50, Math.round(maxX - minX)),
+      depth: Math.max(50, Math.round(maxY - minY)),
+      height: Math.max(50, Math.round(maxZ)),
+      color: parts[0]?.color || '#cbd5e1',
+      parts,
+      holes,
+      price: numericPrice,
+      currency: numericPrice !== undefined ? 'RUB' : undefined,
+    });
+  };
+
+  return (
+    <div className="modal-backdrop" style={{ zIndex: 300 }}>
+      <div
+        className="modal-card"
+        style={{
+          width: '92vw',
+          height: '88vh',
+          maxWidth: 1280,
+          padding: 0,
+          overflow: 'hidden',
+          display: 'flex',
+          flexDirection: 'column',
+        }}
+      >
+        {/* Studio Header */}
+        <div
+          style={{
+            height: 46,
+            padding: '0 14px',
+            borderBottom: '1px solid var(--border-subtle)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            background: 'var(--bg-panel-elevated)',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <Wrench size={16} color="#38bdf8" />
+            <span style={{ fontWeight: 700, fontSize: 14 }}>
+              Конструктор объектов (Кухонные модули и присадка)
+            </span>
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <button
+              type="button"
+              className={`btn ${xray ? 'btn-active' : ''}`}
+              onClick={() => setXray((v) => !v)}
+              title="Прозрачность деталей (чтобы видеть отверстия под шурупы)"
+            >
+              <Eye size={14} /> Рентген
+            </button>
+            <button
+              type="button"
+              className="btn"
+              onClick={() => {
+                const p = createKitchenBasePreset();
+                setParts(p.parts);
+                setHoles(p.holes);
+                setSelectedPartIdx(0);
+              }}
+            >
+              Шаблон: Шкаф 600
+            </button>
+            <button type="button" className="btn btn-accent" onClick={handleSave}>
+              <Save size={14} /> Сохранить в библиотеку
+            </button>
+            <button type="button" className="btn btn-icon" onClick={onClose}>
+              <X size={15} />
+            </button>
+          </div>
+        </div>
+
+        {/* Studio Body */}
+        <div style={{ flex: 1, display: 'flex', minHeight: 0 }}>
+          {/* Isolated 3D Viewport */}
+          <div style={{ flex: 1, position: 'relative', minWidth: 0 }}>
+            <div ref={viewportRef} style={{ width: '100%', height: '100%' }} />
+            <div className="pane-badge">
+              3D Студия объекта • Деталей: {parts.length} • Отверстий: {holes.length}
+            </div>
+          </div>
+
+          {/* Right Constructor Panel */}
+          <div
+            style={{
+              width: 380,
+              borderLeft: '1px solid var(--border-subtle)',
+              background: 'var(--bg-panel)',
+              display: 'flex',
+              flexDirection: 'column',
+              overflowY: 'auto',
+              padding: 12,
+              gap: 10,
+            }}
+          >
+            {/* General Module Meta */}
+            <div className="field-row">
+              <label>Название</label>
+              <input
+                className="field-input"
+                style={{ width: 200 }}
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+              />
+            </div>
+            <div className="field-row">
+              <label>Категория</label>
+              <select
+                className="select-ctrl"
+                style={{ width: 200 }}
+                value={category}
+                onChange={(e) => setCategory(e.target.value)}
+              >
+                {FURNITURE_CATEGORIES.map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="field-row">
+              <label>Цена (₽)</label>
+              <input
+                className="field-input"
+                style={{ width: 200 }}
+                type="number"
+                min={0}
+                placeholder="—"
+                value={price}
+                onChange={(e) => setPrice(e.target.value)}
+              />
+            </div>
+
+            {/* Tabs */}
+            <div className="segmented" style={{ width: '100%', justifyContent: 'space-between' }}>
+              <button
+                style={{ flex: 1 }}
+                className={tab === 'parts' ? 'active' : ''}
+                onClick={() => setTab('parts')}
+              >
+                <Layers size={12} /> Детали ({parts.length})
+              </button>
+              <button
+                style={{ flex: 1 }}
+                className={tab === 'holes' ? 'active' : ''}
+                onClick={() => setTab('holes')}
+              >
+                Отверстия ({holes.length})
+              </button>
+              <button
+                style={{ flex: 1 }}
+                className={tab === 'ai' ? 'active' : ''}
+                onClick={() => setTab('ai')}
+              >
+                <Sparkles size={12} /> ИИ JSON
+              </button>
+            </div>
+
+            {/* Parts Tab */}
+            {tab === 'parts' && (
+              <>
+                <div style={{ display: 'flex', gap: 6 }}>
+                  <button
+                    type="button"
+                    className="btn"
+                    style={{ flex: 1 }}
+                    onClick={() => {
+                      const next: ObjectPart = {
+                        shape: 'rect',
+                        offsetX: 0,
+                        offsetY: 0,
+                        offsetZ: 400,
+                        width: 568,
+                        depth: 500,
+                        height: 16,
+                        color: '#cbd5e1',
+                      };
+                      setParts((prev) => [...prev, next]);
+                      setSelectedPartIdx(parts.length);
+                    }}
+                  >
+                    <Plus size={13} /> Деталь
+                  </button>
+                  {activePart && parts.length > 1 && (
+                    <button
+                      type="button"
+                      className="btn btn-danger"
+                      onClick={() => {
+                        setParts((prev) => prev.filter((_, i) => i !== selectedPartIdx));
+                        setSelectedPartIdx(Math.max(0, selectedPartIdx - 1));
+                      }}
+                    >
+                      <Trash2 size={13} /> Удалить
+                    </button>
+                  )}
+                </div>
+
+                <div style={{ maxHeight: 130, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 3 }}>
+                  {parts.map((pt, idx) => (
+                    <button
+                      key={idx}
+                      type="button"
+                      className={`room-item-btn ${idx === selectedPartIdx ? 'active' : ''}`}
+                      onClick={() => setSelectedPartIdx(idx)}
+                    >
+                      <span>Деталь {idx + 1} ({pt.shape === 'round' ? 'Цилиндр' : 'Плита'})</span>
+                      <span className="mono" style={{ color: 'var(--text-muted)' }}>
+                        {pt.width}×{pt.depth}×{pt.height}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+
+                {activePart && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6, borderTop: '1px solid var(--border-subtle)', paddingTop: 8 }}>
+                    <div className="field-row">
+                      <label>Форма</label>
+                      <select
+                        className="select-ctrl"
+                        value={activePart.shape}
+                        onChange={(e) => {
+                          const shape = e.target.value === 'round' ? 'round' : 'rect';
+                          setParts((prev) => prev.map((p, i) => (i === selectedPartIdx ? { ...p, shape } : p)));
+                        }}
+                      >
+                        <option value="rect">Плита / Брус (rect)</option>
+                        <option value="round">Ножка / Цилиндр (round)</option>
+                      </select>
+                    </div>
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 6 }}>
+                      {([
+                        ['width', 'Ш (мм)'],
+                        ['depth', 'Г (мм)'],
+                        ['height', 'В (мм)'],
+                        ['offsetX', 'Смещ. X'],
+                        ['offsetY', 'Смещ. Y'],
+                        ['offsetZ', 'От пола Z'],
+                      ] as Array<[keyof ObjectPart, string]>).map(([key, lbl]) => (
+                        <label key={key} style={{ display: 'flex', flexDirection: 'column', gap: 2, fontSize: 11 }}>
+                          <span style={{ color: 'var(--text-muted)' }}>{lbl}</span>
+                          <input
+                            className="field-input"
+                            style={{ width: '100%', height: 26 }}
+                            type="number"
+                            step={4}
+                            value={Number(activePart[key] ?? 0)}
+                            onChange={(e) => {
+                              const v = Number(e.target.value) || 0;
+                              setParts((prev) =>
+                                prev.map((p, i) => (i === selectedPartIdx ? { ...p, [key]: v } : p))
+                              );
+                            }}
+                          />
+                        </label>
+                      ))}
+                    </div>
+                    <div className="field-row">
+                      <label>Цвет детали</label>
+                      <input
+                        type="color"
+                        value={activePart.color || '#cbd5e1'}
+                        onChange={(e) => {
+                          const hex = e.target.value;
+                          setParts((prev) => prev.map((p, i) => (i === selectedPartIdx ? { ...p, color: hex } : p)));
+                        }}
+                      />
+                    </div>
+                  </div>
+                )}
+              </>
+            )}
+
+            {/* Holes / Screws Tab */}
+            {tab === 'holes' && (
+              <>
+                <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className="btn"
+                    style={{ height: 26, fontSize: 11 }}
+                    onClick={() => {
+                      const h: DrillHole = {
+                        id: uid('h'),
+                        x: 0,
+                        y: 0,
+                        z: 108,
+                        diameterMm: 7,
+                        depthMm: 50,
+                        axis: 'x',
+                        label: 'Конфирмат 7×50',
+                      };
+                      setHoles((prev) => [...prev, h]);
+                      setSelectedHoleIdx(holes.length);
+                    }}
+                  >
+                    + Шуруп Ø7
+                  </button>
+                  <button
+                    type="button"
+                    className="btn"
+                    style={{ height: 26, fontSize: 11 }}
+                    onClick={() => {
+                      const h: DrillHole = {
+                        id: uid('h'),
+                        x: -275,
+                        y: 280,
+                        z: 220,
+                        diameterMm: 35,
+                        depthMm: 12,
+                        axis: 'y',
+                        label: 'Петля Ø35',
+                      };
+                      setHoles((prev) => [...prev, h]);
+                      setSelectedHoleIdx(holes.length);
+                    }}
+                  >
+                    + Петля Ø35
+                  </button>
+                  {activeHole && (
+                    <button
+                      type="button"
+                      className="btn btn-danger btn-icon"
+                      style={{ height: 26 }}
+                      onClick={() => {
+                        setHoles((prev) => prev.filter((_, i) => i !== selectedHoleIdx));
+                        setSelectedHoleIdx(Math.max(0, selectedHoleIdx - 1));
+                      }}
+                    >
+                      <Trash2 size={12} />
+                    </button>
+                  )}
+                </div>
+
+                <div style={{ maxHeight: 130, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 3 }}>
+                  {holes.length === 0 ? (
+                    <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>Отверстий нет</div>
+                  ) : (
+                    holes.map((h, idx) => (
+                      <button
+                        key={h.id}
+                        type="button"
+                        className={`room-item-btn ${idx === selectedHoleIdx ? 'active' : ''}`}
+                        onClick={() => setSelectedHoleIdx(idx)}
+                      >
+                        <span>{h.label || `Отверстие ${idx + 1}`}</span>
+                        <span className="mono" style={{ color: 'var(--text-muted)' }}>
+                          Ø{h.diameterMm}×{h.depthMm} ({h.axis.toUpperCase()})
+                        </span>
+                      </button>
+                    ))
+                  )}
+                </div>
+
+                {activeHole && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6, borderTop: '1px solid var(--border-subtle)', paddingTop: 8 }}>
+                    <div className="field-row">
+                      <label>Подпись</label>
+                      <input
+                        className="field-input"
+                        value={activeHole.label ?? ''}
+                        onChange={(e) => {
+                          const v = e.target.value;
+                          setHoles((prev) => prev.map((h, i) => (i === selectedHoleIdx ? { ...h, label: v } : h)));
+                        }}
+                      />
+                    </div>
+                    <div className="field-row">
+                      <label>Ось сверления</label>
+                      <select
+                        className="select-ctrl"
+                        value={activeHole.axis}
+                        onChange={(e) => {
+                          const axis = e.target.value as 'x' | 'y' | 'z';
+                          setHoles((prev) => prev.map((h, i) => (i === selectedHoleIdx ? { ...h, axis } : h)));
+                        }}
+                      >
+                        <option value="x">Ось X (сбоку)</option>
+                        <option value="y">Ось Y (спереди/сзади)</option>
+                        <option value="z">Ось Z (сверху/снизу)</option>
+                      </select>
+                    </div>
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 6 }}>
+                      {([
+                        ['x', 'X (мм)'],
+                        ['y', 'Y (мм)'],
+                        ['z', 'Z (мм)'],
+                        ['diameterMm', 'Ø (мм)'],
+                        ['depthMm', 'Глубина'],
+                      ] as Array<[keyof DrillHole, string]>).map(([key, lbl]) => (
+                        <label key={key} style={{ display: 'flex', flexDirection: 'column', gap: 2, fontSize: 11 }}>
+                          <span style={{ color: 'var(--text-muted)' }}>{lbl}</span>
+                          <input
+                            className="field-input"
+                            style={{ width: '100%', height: 26 }}
+                            type="number"
+                            value={Number(activeHole[key] ?? 0)}
+                            onChange={(e) => {
+                              const v = Number(e.target.value) || 0;
+                              setHoles((prev) =>
+                                prev.map((h, i) => (i === selectedHoleIdx ? { ...h, [key]: v } : h))
+                              );
+                            }}
+                          />
+                        </label>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </>
+            )}
+
+            {/* AI Prompt & JSON Tab */}
+            {tab === 'ai' && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <div style={{ fontSize: 11, color: 'var(--text-secondary)' }}>
+                  Скопируйте промпт на английском во внешний ИИ (ChatGPT / Claude / Gemini) вместе с фото/описанием модуля, затем вставьте полученный JSON:
+                </div>
+                <textarea
+                  readOnly
+                  className="field-input"
+                  style={{ width: '100%', height: 115, padding: 6, fontFamily: 'monospace', fontSize: 10, resize: 'vertical' }}
+                  value={CABINET_AI_PROMPT}
+                />
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => {
+                    navigator.clipboard?.writeText(CABINET_AI_PROMPT);
+                    setCopiedMsg(true);
+                    setTimeout(() => setCopiedMsg(false), 2000);
+                  }}
+                >
+                  <Copy size={13} /> {copiedMsg ? 'Скопировано!' : 'Копировать промпт'}
+                </button>
+                <textarea
+                  className="field-input"
+                  style={{ width: '100%', height: 110, padding: 6, fontFamily: 'monospace', fontSize: 10, resize: 'vertical' }}
+                  placeholder='Вставьте JSON от ИИ с "parts" и "holes"...'
+                  value={aiJson}
+                  onChange={(e) => setAiJson(e.target.value)}
+                />
+                {aiError && <div style={{ color: 'var(--danger)', fontSize: 11 }}>{aiError}</div>}
+                <button type="button" className="btn btn-accent" onClick={handleLoadFromAi}>
+                  <Sparkles size={13} /> Загрузить в конструктор
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};

@@ -28,6 +28,7 @@ import {
   Type,
   Undo2,
   Upload,
+  Wrench,
   X,
 } from 'lucide-react';
 import {
@@ -73,6 +74,7 @@ import {
 } from './utils/geometry';
 import { Canvas2D } from './components/Canvas2D';
 import { Preview3D } from './components/Preview3D';
+import { ObjectEditorModal } from './components/ObjectEditorModal';
 import { exportToSvg, importFromSvg } from './io/svgIO';
 import { exportToDxf, importFromDxf } from './io/dxfIO';
 import { exportToPng, importImageAsUnderlay } from './io/pngIO';
@@ -119,6 +121,9 @@ export function App() {
   const [selectedFurnitureTemplate, setSelectedFurnitureTemplate] =
     useState<FurnitureCatalogEntry>(FURNITURE_CATALOG[0]);
   const [customModalOpen, setCustomModalOpen] = useState(false);
+  const [objectEditorOpen, setObjectEditorOpen] = useState(false);
+  const [editorInitialObj, setEditorInitialObj] = useState<ParsedCustomObject | null>(null);
+  const [editingPlanFurnitureId, setEditingPlanFurnitureId] = useState<string | null>(null);
   const [customJsonInput, setCustomJsonInput] = useState('');
   const [customCategory, setCustomCategory] = useState<string>('auto');
   const [customJsonError, setCustomJsonError] = useState<string | null>(null);
@@ -725,6 +730,17 @@ export function App() {
             title="Новый пустой план"
           >
             <FilePlus size={14} /> Новый
+          </button>
+          <button
+            className="btn"
+            onClick={() => {
+              setEditorInitialObj(null);
+              setEditingPlanFurnitureId(null);
+              setObjectEditorOpen(true);
+            }}
+            title="Открыть 3D-конструктор кухонных модулей и присадки"
+          >
+            <Wrench size={14} /> Конструктор
           </button>
           <button
             className="btn"
@@ -1482,10 +1498,34 @@ export function App() {
                   <div className="field-row">
                     <label>Состав</label>
                     <span className="mono" style={{ fontSize: 11, color: 'var(--accent)' }}>
-                      {selectedFurniture.parts.length} эл. (разные высоты/формы)
+                      {selectedFurniture.parts.length} эл.{selectedFurniture.holes?.length ? ` • ${selectedFurniture.holes.length} отв.` : ''}
                     </span>
                   </div>
                 )}
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => {
+                    setEditorInitialObj({
+                      kind: 'object',
+                      symbol: selectedFurniture.symbol,
+                      label: selectedFurniture.label,
+                      category: 'Кухня',
+                      width: selectedFurniture.width,
+                      depth: selectedFurniture.depth,
+                      height: selectedFurniture.height,
+                      color: selectedFurniture.color,
+                      parts: selectedFurniture.parts,
+                      holes: selectedFurniture.holes,
+                      price: selectedFurniture.price,
+                      currency: selectedFurniture.currency,
+                    });
+                    setEditingPlanFurnitureId(selectedFurniture.id);
+                    setObjectEditorOpen(true);
+                  }}
+                >
+                  <Wrench size={13} /> Редактировать в 3D-конструкторе
+                </button>
               </>
             )}
 
@@ -3049,6 +3089,52 @@ export function App() {
             </div>
           </div>
         </div>
+      )}
+
+      {/* Isolated 3D Object / Kitchen Module Editor Studio */}
+      {objectEditorOpen && (
+        <ObjectEditorModal
+          initialObject={editorInitialObj}
+          onClose={() => {
+            setObjectEditorOpen(false);
+            setEditingPlanFurnitureId(null);
+          }}
+          onSave={(savedObj) => {
+            const nextCustom = [savedObj, ...customObjects.filter((c) => c.label !== savedObj.label)];
+            setCustomObjects(nextCustom);
+            localStorage.setItem('plandraft_custom_objects', JSON.stringify(nextCustom));
+            setSelectedFurnitureTemplate(savedObj);
+
+            if (editingPlanFurnitureId) {
+              updatePlan((p) => ({
+                ...p,
+                furniture: p.furniture.map((f) =>
+                  f.id === editingPlanFurnitureId
+                    ? {
+                        ...f,
+                        label: savedObj.label,
+                        width: savedObj.width,
+                        depth: savedObj.depth,
+                        height: savedObj.height,
+                        color: savedObj.color,
+                        parts: savedObj.parts,
+                        holes: savedObj.holes,
+                        price: savedObj.price,
+                        currency: savedObj.currency,
+                      }
+                    : f
+                ),
+              }));
+              notify(`Модуль «${savedObj.label}» обновлён на плане и в библиотеке`);
+            } else {
+              setTool('furniture');
+              notify(`Модуль «${savedObj.label}» добавлен в категорию «${savedObj.category}»`);
+            }
+
+            setObjectEditorOpen(false);
+            setEditingPlanFurnitureId(null);
+          }}
+        />
       )}
 
       {/* Bottom Status Bar */}
