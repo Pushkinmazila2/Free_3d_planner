@@ -85,6 +85,7 @@ import {
   formatArea,
   formatLength,
   getRoomContents,
+  pointInPolygon,
   recomputeOpeningsForUpdatedWalls,
   uid,
   wallAngleDeg,
@@ -96,7 +97,7 @@ import { ObjectEditorModal } from './components/ObjectEditorModal';
 import { exportToSvg, importFromSvg } from './io/svgIO';
 import { exportToDxf, importFromDxf } from './io/dxfIO';
 import { exportToPng, importImageAsUnderlay } from './io/pngIO';
-import { exportToPdf, importPdfAsUnderlay } from './io/pdfIO';
+import { exportCalculatorReportToPdf, exportToPdf, importPdfAsUnderlay } from './io/pdfIO';
 
 const EMPTY_PLAN: FloorPlanState = {
   name: 'Новая квартира',
@@ -167,6 +168,14 @@ export function App() {
   const [customObjects, setCustomObjects] = useState<ParsedCustomObject[]>(() => {
     try {
       const saved = localStorage.getItem('plandraft_custom_objects');
+      return saved ? (JSON.parse(saved) as ParsedCustomObject[]) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [customMaterials, setCustomMaterials] = useState<ParsedCustomObject[]>(() => {
+    try {
+      const saved = localStorage.getItem('plandraft_custom_materials');
       return saved ? (JSON.parse(saved) as ParsedCustomObject[]) : [];
     } catch {
       return [];
@@ -626,8 +635,16 @@ export function App() {
         ...item,
         category: customCategory === 'auto' ? item.category : customCategory,
       }));
+      const materialItems = parsed.filter((x) => x.kind === 'material');
       const ledItems = parsed.filter((x) => x.kind === 'led');
-      const objItems = parsed.filter((x) => x.kind !== 'led');
+      const objItems = parsed.filter((x) => x.kind !== 'led' && x.kind !== 'material');
+
+      if (materialItems.length > 0) {
+        const nextMaterials = [...materialItems, ...customMaterials];
+        setCustomMaterials(nextMaterials);
+        localStorage.setItem('plandraft_custom_materials', JSON.stringify(nextMaterials));
+        notify(`Материал «${materialItems[0].label}» добавлен в калькулятор отделки`);
+      }
 
       if (objItems.length > 0) {
         const nextCustom = [...objItems, ...customObjects];
@@ -1449,6 +1466,20 @@ export function App() {
                   />
                 </div>
                 <div className="field-row">
+                  <label>Название</label>
+                  <input
+                    className="field-input"
+                    placeholder="Стена"
+                    value={selectedWall.label ?? ''}
+                    onChange={(e) =>
+                      updatePlan((p) => ({
+                        ...p,
+                        walls: p.walls.map((w) => (w.id === selectedWall.id ? { ...w, label: e.target.value } : w)),
+                      }))
+                    }
+                  />
+                </div>
+                <div className="field-row">
                   <label>Цена (₽)</label>
                   <input
                     className="field-input"
@@ -1488,6 +1519,22 @@ export function App() {
                 <div className="field-row">
                   <label>Тип</label>
                   <span>{selectedOpening.type === 'door' ? 'Дверь' : 'Окно'}</span>
+                </div>
+                <div className="field-row">
+                  <label>Название</label>
+                  <input
+                    className="field-input"
+                    placeholder={selectedOpening.type === 'door' ? 'Дверь' : 'Окно'}
+                    value={selectedOpening.label ?? ''}
+                    onChange={(e) =>
+                      updatePlan((p) => ({
+                        ...p,
+                        openings: p.openings.map((o) =>
+                          o.id === selectedOpening.id ? { ...o, label: e.target.value } : o
+                        ),
+                      }))
+                    }
+                  />
                 </div>
                 <div className="field-row">
                   <label>Ширина (мм)</label>
@@ -1542,6 +1589,20 @@ export function App() {
                     </div>
                   </div>
                 )}
+                <div className="field-row">
+                  <label>Название</label>
+                  <input
+                    className="field-input"
+                    placeholder="Стена"
+                    value={selectedWall.label ?? ''}
+                    onChange={(e) =>
+                      updatePlan((p) => ({
+                        ...p,
+                        walls: p.walls.map((w) => (w.id === selectedWall.id ? { ...w, label: e.target.value } : w)),
+                      }))
+                    }
+                  />
+                </div>
                 <div className="field-row">
                   <label>Цена (₽)</label>
                   <input
@@ -2165,6 +2226,20 @@ export function App() {
                   />
                 </div>
                 <div className="field-row">
+                  <label>Название</label>
+                  <input
+                    className="field-input"
+                    placeholder="Стена"
+                    value={selectedWall.label ?? ''}
+                    onChange={(e) =>
+                      updatePlan((p) => ({
+                        ...p,
+                        walls: p.walls.map((w) => (w.id === selectedWall.id ? { ...w, label: e.target.value } : w)),
+                      }))
+                    }
+                  />
+                </div>
+                <div className="field-row">
                   <label>Цена (₽)</label>
                   <input
                     className="field-input"
@@ -2292,6 +2367,20 @@ export function App() {
                         };
                       });
                     }}
+                  />
+                </div>
+                <div className="field-row">
+                  <label>Название</label>
+                  <input
+                    className="field-input"
+                    placeholder="Стена"
+                    value={selectedWall.label ?? ''}
+                    onChange={(e) =>
+                      updatePlan((p) => ({
+                        ...p,
+                        walls: p.walls.map((w) => (w.id === selectedWall.id ? { ...w, label: e.target.value } : w)),
+                      }))
+                    }
                   />
                 </div>
                 <div className="field-row">
@@ -2441,6 +2530,42 @@ export function App() {
                     </button>
                     {isOpen && (
                       <div className="room-items">
+                        <div className="field-row" style={{ marginBottom: 4 }}>
+                          <label style={{ fontSize: 11 }}>Название</label>
+                          <input
+                            className="field-input"
+                            style={{ flex: 1, width: 'auto', height: 24, fontSize: 11 }}
+                            placeholder={`Помещение ${idx + 1}`}
+                            value={name ?? ''}
+                            onChange={(e) => {
+                              const nextText = e.target.value;
+                              updatePlan((p) => {
+                                const existing = p.labels.find((l) => pointInPolygon({ x: l.x, y: l.y }, r.points));
+                                if (existing) {
+                                  return {
+                                    ...p,
+                                    labels: p.labels.map((l) =>
+                                      l.id === existing.id ? { ...l, text: nextText } : l
+                                    ),
+                                  };
+                                }
+                                return {
+                                  ...p,
+                                  labels: [
+                                    ...p.labels,
+                                    {
+                                      id: uid('lbl'),
+                                      x: Math.round(r.centroid.x),
+                                      y: Math.round(r.centroid.y),
+                                      text: nextText,
+                                      fontSize: 16,
+                                    },
+                                  ],
+                                };
+                              });
+                            }}
+                          />
+                        </div>
                         {totalCount === 0 ? (
                           <div className="room-empty">Нет объектов внутри</div>
                         ) : (
@@ -2621,6 +2746,23 @@ export function App() {
                                         fontSize: 11,
                                       }}
                                     >
+                                      <label style={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
+                                        <span style={{ color: 'var(--text-muted)', fontSize: 10 }}>Название</span>
+                                        <input
+                                          className="field-input"
+                                          style={{ width: '100%', height: 22, fontSize: 11 }}
+                                          value={item.label}
+                                          onChange={(e) => {
+                                            const v = e.target.value;
+                                            updatePlan((p) => ({
+                                              ...p,
+                                              furniture: p.furniture.map((f) =>
+                                                f.id === item.id ? { ...f, label: v } : f
+                                              ),
+                                            }));
+                                          }}
+                                        />
+                                      </label>
                                       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 4 }}>
                                         <label style={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
                                           <span style={{ color: 'var(--text-muted)', fontSize: 10 }}>Ш (мм)</span>
@@ -2902,7 +3044,8 @@ export function App() {
                                         }
                                       }}
                                     >
-                                      {op.type === 'door' ? '🚪 Дверь' : '🪟 Окно'}
+                                      {op.type === 'door' ? '🚪' : '🪟'}{' '}
+                                      {op.label || (op.type === 'door' ? 'Дверь' : 'Окно')}
                                     </span>
                                     <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
                                       <span className="mono" style={{ color: 'var(--text-muted)', fontSize: 10 }}>
@@ -2931,6 +3074,23 @@ export function App() {
                                         fontSize: 11,
                                       }}
                                     >
+                                      <label style={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
+                                        <span style={{ color: 'var(--text-muted)', fontSize: 10 }}>Название</span>
+                                        <input
+                                          className="field-input"
+                                          style={{ width: '100%', height: 22, fontSize: 11 }}
+                                          value={item.label}
+                                          onChange={(e) => {
+                                            const v = e.target.value;
+                                            updatePlan((p) => ({
+                                              ...p,
+                                              furniture: p.furniture.map((f) =>
+                                                f.id === item.id ? { ...f, label: v } : f
+                                              ),
+                                            }));
+                                          }}
+                                        />
+                                      </label>
                                       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 4 }}>
                                         <label style={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
                                           <span style={{ color: 'var(--text-muted)', fontSize: 10 }}>Ширина (мм)</span>
@@ -3378,6 +3538,46 @@ export function App() {
                     </div>
 
                     {cfg.enabled && (
+                      <>
+                      {customMaterials.length > 0 && (
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 8 }}>
+                          <span style={{ fontSize: 11, color: 'var(--text-secondary)', whiteSpace: 'nowrap' }}>
+                            Из моих материалов:
+                          </span>
+                          <select
+                            className="select-ctrl"
+                            style={{ flex: 1, height: 26, fontSize: 11 }}
+                            value=""
+                            onChange={(e) => {
+                              const idx = Number(e.target.value);
+                              const m = customMaterials[idx];
+                              if (!m) return;
+                              if (m.materialRole === 'primer') {
+                                updateSurface({
+                                  primerLayers: m.recommendedLayers ?? cfg.primerLayers,
+                                  primerConsumptionPerSqM: m.consumptionPerSqM ?? cfg.primerConsumptionPerSqM,
+                                  primerPricePerUnit: m.pricePerUnit ?? cfg.primerPricePerUnit,
+                                });
+                              } else {
+                                updateSurface({
+                                  finishName: m.label,
+                                  finishUnit: m.unit || cfg.finishUnit,
+                                  finishLayers: m.recommendedLayers ?? cfg.finishLayers,
+                                  finishConsumptionPerSqM: m.consumptionPerSqM ?? cfg.finishConsumptionPerSqM,
+                                  finishPricePerUnit: m.pricePerUnit ?? cfg.finishPricePerUnit,
+                                });
+                              }
+                            }}
+                          >
+                            <option value="">— Выбрать добавленную краску / грунтовку —</option>
+                            {customMaterials.map((m, mIdx) => (
+                              <option key={`${m.label}_${mIdx}`} value={mIdx}>
+                                {m.materialRole === 'primer' ? 'Грунтовка' : 'Краска'}: {m.label} ({m.consumptionPerSqM} {m.unit || 'л'}/м², {m.pricePerUnit ?? 0} ₽/{m.unit || 'л'})
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      )}
                       <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 1fr 1fr 1fr 1.1fr', gap: 8, alignItems: 'center', fontSize: 11 }}>
                         <span style={{ color: 'var(--text-secondary)', fontWeight: 600 }}>Грунтовка</span>
                         <label style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
@@ -3463,6 +3663,7 @@ export function App() {
                           <div className="mono" style={{ color: 'var(--text-secondary)' }}>{formatPrice(res.finishCost, 'RUB')}</div>
                         </div>
                       </div>
+                      </>
                     )}
                   </div>
                 );
@@ -3637,6 +3838,25 @@ export function App() {
                   </span>
                 </div>
               )}
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 8 }}>
+                <button
+                  type="button"
+                  className="btn btn-accent"
+                  onClick={() =>
+                    exportCalculatorReportToPdf({
+                      plan,
+                      rooms,
+                      scope: calcScope,
+                      config: calcConfig,
+                      summary: calcSummary,
+                      ledSummary,
+                      electricalSummary,
+                    })
+                  }
+                >
+                  <Download size={14} /> Экспорт отчёта в PDF
+                </button>
+              </div>
             </div>
           </div>
         </div>

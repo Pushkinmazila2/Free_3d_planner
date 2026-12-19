@@ -2,6 +2,17 @@ import { jsPDF } from 'jspdf';
 import * as pdfjsLib from 'pdfjs-dist';
 import pdfjsWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { DEFAULT_EXPORT_OPTIONS, DetectedRoom, ExportOptions, FloorPlanState, UnderlayImage } from '../types/cad';
+import {
+  calculateLedPowerSummary,
+  calculateMaterialEstimates,
+  CalculatorConfig,
+  CalculatorScope,
+  CalculatorSummary,
+  ledStripLengthM,
+} from '../utils/materialCalculator';
+import { getRoomContents, pointInPolygon } from '../utils/geometry';
+import { ElectricalPanelSummary } from '../utils/electricalCalculator';
+import { formatPrice } from '../utils/customObjectParser';
 import { collectAutoDimensionRays, computeExteriorGostDimensions, formatArea, formatLength, getOpeningWorldGeometry, wallLength } from '../utils/geometry';
 import { drawPdfText } from './pdfUnicodeText';
 
@@ -291,4 +302,319 @@ export async function importPdfAsUnderlay(file: File): Promise<UnderlayImage> {
     opacity: 0.45,
     visible: true,
   };
+}
+
+export interface CalculatorPdfReportData {
+  plan: FloorPlanState;
+  rooms: DetectedRoom[];
+  scope: CalculatorScope;
+  config: CalculatorConfig;
+  summary: CalculatorSummary;
+  ledSummary: ReturnType<typeof calculateLedPowerSummary>;
+  electricalSummary: ElectricalPanelSummary;
+}
+
+export function exportCalculatorReportToPdf(data: CalculatorPdfReportData): void {
+  const { plan, rooms, scope, config, summary, ledSummary, electricalSummary } = data;
+  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+  const pageW = 210;
+  const pageH = 297;
+  const left = 14;
+  const right = pageW - 14;
+  let y = 16;
+
+  const ensureSpace = (needMm: number) => {
+    if (y + needMm > pageH - 16) {
+      doc.addPage('a4', 'portrait');
+      y = 16;
+    }
+  };
+
+  const sectionTitle = (title: string) => {
+    ensureSpace(14);
+    y += 3;
+    doc.setFillColor(241, 245, 249);
+    doc.rect(left, y - 4.5, right - left, 7, 'F');
+    drawPdfText(doc, title, left + 2, y, { fontSize: 10, color: '#0f172a', bold: true });
+    y += 6.5;
+  };
+
+  const rowLine = (leftTxt: string, rightTxt: string, opts?: { bold?: boolean; color?: string; size?: number }) => {
+    ensureSpace(6);
+    drawPdfText(doc, leftTxt, left + 2, y, {
+      fontSize: opts?.size ?? 8.5,
+      color: opts?.color ?? '#1e293b',
+      bold: opts?.bold,
+    });
+    drawPdfText(doc, rightTxt, right - 2, y, {
+      fontSize: opts?.size ?? 8.5,
+      color: opts?.color ?? '#0f172a',
+      bold: opts?.bold,
+      align: 'right',
+    });
+    y += 5;
+  };
+
+  // Header
+  drawPdfText(doc, `Смета и расчёт площадей — ${plan.name}`, left, y, {
+    fontSize: 13.5,
+    color: '#0f172a',
+    bold: true,
+  });
+  y += 6;
+  const scopeLabel =
+    scope.mode === 'all'
+      ? 'Вся квартира'
+      : scope.mode === 'room'
+      ? `Комната: ${rooms.findIndex((r) => r.id === scope.roomId) + 1}`
+      : `Отдельная стена (${scope.bothSides ? '2 стороны' : '1 сторона'})`;
+  drawPdfText(
+    doc,
+    `Объект расчёта: ${scopeLabel}  •  Дата: ${new Date().toLocaleDateString('ru-RU')}`,
+    left,
+    y,
+    { fontSize: 8.5, color: '#475569' }
+  );
+  y += 4;
+  doc.setDrawColor(148, 163, 184);
+  doc.setLineWidth(0.3);
+  doc.line(left, y, right, y);
+  y += 5;
+
+  // 1. Rooms & Area breakdown
+  sectionTitle('1. Обоснование площадей (помещения, стены и проёмы)');
+  if (rooms.length > 0) {
+    rooms.forEach((r, idx) => {
+      const lbl = plan.labels.find((l) => {
+        const dx = l.x - r.centroid.x;
+        const dy = l.y - r.centroid.y;
+        return Math.hypot(dx, dy) < 2500;
+      });
+      const rName = lbl?.text || `Помещение ${idx + 1}`;
+      rowLine(
+        `${idx + 1}. ${rName} (периметр ${r.perimeterM.toFixed(2)} м)`,
+        `${r.areaSqM.toFixed(2)} м²`,
+        { size: 8.5 }
+      );
+    });
+  }
+  y += 1.5;
+  rowLine('Площадь пола / потолка (в расчёте):', `${summary.areas.floorAreaSqM.toFixed(2)} м² / ${summary.areas.ceilingAreaSqM.toFixed(2)} м²`);
+  rowLine('Стены брутто (периметр × высота):', `${summary.areas.grossWallAreaSqM.toFixed(2)} м²`);
+  rowLine('Вычет проёмов (окна и двери):', `−${summary.areas.openingsAreaSqM.toFixed(2)} м²`, { color: '#b45309' });
+  rowLine('Чистая площадь стен (Нетто):', `${summary.areas.netWallAreaSqM.toFixed(2)} м²`, { bold: true });
+
+  // 2. Materials breakdown
+  sectionTitle('2. Отделочные материалы (грунтовка и финишное покрытие)');
+  for (const s of summary.surfaces) {
+    if (!s.enabled) continue;
+    const cfg = config[s.kind];
+    ensureSpace(16);
+    rowLine(`${s.label} — расчётная площадь ${s.areaSqM.toFixed(2)} м²`, formatPrice(s.totalCost, 'RUB'), { bold: true });
+    rowLine(
+      `   Грунтовка: ${s.areaSqM.toFixed(2)} м² × ${cfg.primerLayers} сл. × ${cfg.primerConsumptionPerSqM} л/м² = ${s.primerAmount.toFixed(2)} л × ${formatPrice(cfg.primerPricePerUnit, 'RUB')}/л`,
+      formatPrice(s.primerCost, 'RUB'),
+      { size: 8, color: '#475569' }
+    );
+    rowLine(
+      `   ${cfg.finishName}: ${s.areaSqM.toFixed(2)} м² × ${cfg.finishLayers} сл. × ${cfg.finishConsumptionPerSqM} ${cfg.finishUnit}/м² = ${s.finishAmount.toFixed(2)} ${cfg.finishUnit} × ${formatPrice(cfg.finishPricePerUnit, 'RUB')}/${cfg.finishUnit}`,
+      formatPrice(s.finishCost, 'RUB'),
+      { size: 8, color: '#475569' }
+    );
+  }
+  rowLine('Итого отделка (материалы):', formatPrice(summary.totalMaterialsCost, 'RUB'), { bold: true, color: '#0369a1' });
+
+  // 3. LED & PSU
+  if (ledSummary.items.length > 0) {
+    sectionTitle('3. Светодиодные ленты и блоки питания');
+    for (const item of ledSummary.items) {
+      rowLine(
+        `${item.label} (${item.lengthM.toFixed(2)} м, ${item.voltage}V, ${item.rawWatts.toFixed(0)} Вт)`,
+        item.cost > 0 ? formatPrice(item.cost, 'RUB') : '—',
+        { size: 8 }
+      );
+    }
+    if (ledSummary.psu12VNominal > 0 || ledSummary.psu24VNominal > 0) {
+      const psuTxt = [
+        ledSummary.psu12VNominal > 0 ? `12V: ${ledSummary.psu12VNominal} Вт` : '',
+        ledSummary.psu24VNominal > 0 ? `24V: ${ledSummary.psu24VNominal} Вт` : '',
+      ].filter(Boolean).join('  |  ');
+      rowLine(`Рекомендуемый блок питания (+запас): ${psuTxt}`, formatPrice(ledSummary.totalCost, 'RUB'), { bold: true });
+    }
+  }
+
+  // 4. Electrical
+  if ((plan.electricalNodes || []).length > 0) {
+    sectionTitle('4. Электрика, кабель и наполнение электрощитка');
+    rowLine(
+      `Установленная мощность: ${(electricalSummary.totalConnectedWatts / 1000).toFixed(2)} кВт  |  Расчётная (Кс=0.7): ${(electricalSummary.demandWatts / 1000).toFixed(2)} кВт`,
+      `Щиток ${electricalSummary.recommendedEnclosureModules} DIN`,
+      { size: 8 }
+    );
+    for (const b of electricalSummary.breakers) {
+      rowLine(`   ${b.name} (${b.spec})`, `${b.qty} шт.`, { size: 8, color: '#475569' });
+    }
+    for (const c of electricalSummary.cableTotals) {
+      rowLine(`   Кабель ${c.cableType}`, `${c.lengthM.toFixed(1)} м`, { size: 8, color: '#475569' });
+    }
+  }
+
+  // 5. Priced Objects, Openings, Walls, Electrical
+  const pricedRows: Array<{ title: string; price: number }> = [];
+  for (const f of plan.furniture) {
+    if (f.price && f.price > 0) {
+      pricedRows.push({ title: `${f.label} (${Math.round(f.width / 10)}×${Math.round(f.depth / 10)} см)`, price: f.price });
+    }
+  }
+  for (const o of plan.openings) {
+    if (o.price && o.price > 0) {
+      pricedRows.push({ title: `${o.label || (o.type === 'door' ? 'Дверь' : 'Окно')} (${Math.round(o.width / 10)}×${Math.round(o.height / 10)} см)`, price: o.price });
+    }
+  }
+  for (const w of plan.walls) {
+    if (w.price && w.price > 0) {
+      pricedRows.push({ title: `${w.label || 'Стена'}`, price: w.price });
+    }
+  }
+  for (const n of plan.electricalNodes || []) {
+    if (n.price && n.price > 0) {
+      pricedRows.push({ title: `Электрика: ${n.label}`, price: n.price });
+    }
+  }
+
+  const pricedObjectsTotal = pricedRows.reduce((s, r) => s + r.price, 0);
+  if (pricedRows.length > 0) {
+    sectionTitle('5. Объекты, окна, двери, стены и электрика с ценами');
+    for (const r of pricedRows) {
+      rowLine(r.title, formatPrice(r.price, 'RUB'), { size: 8 });
+    }
+    rowLine('Итого по объектам и комплектующим:', formatPrice(pricedObjectsTotal, 'RUB'), { bold: true });
+  }
+
+  // Grand Total
+  ensureSpace(18);
+  y += 3;
+  doc.setDrawColor(2, 132, 199);
+  doc.setFillColor(240, 249, 255);
+  doc.setLineWidth(0.4);
+  doc.rect(left, y - 4, right - left, 13, 'FD');
+  const fullGrandTotal = summary.totalMaterialsCost + ledSummary.totalCost + pricedObjectsTotal;
+  drawPdfText(doc, 'ОБЩАЯ ИТОГОВАЯ СМЕТА:', left + 3, y + 3.5, { fontSize: 11, color: '#0f172a', bold: true });
+  drawPdfText(doc, formatPrice(fullGrandTotal, 'RUB'), right - 3, y + 3.5, {
+    fontSize: 12,
+    color: '#0369a1',
+    bold: true,
+    align: 'right',
+  });
+
+  const safeName = (plan.name || 'estimate').replace(/[^\wа-яА-ЯёЁ-]+/g, '_');
+
+  // When report is generated for all rooms, append an individual breakdown page per room
+  if (scope.mode === 'all' && rooms.length > 0) {
+    rooms.forEach((room, rIdx) => {
+      doc.addPage('a4', 'portrait');
+      y = 16;
+
+      const { name: roomLabel, items: roomItems, ledStrips: roomLeds, openings: roomOpenings } =
+        getRoomContents(room, plan.furniture, plan.labels, plan.ledStrips || [], plan.walls, plan.openings);
+      const roomTitle = roomLabel || `Помещение ${rIdx + 1}`;
+      const roomSummary = calculateMaterialEstimates(plan, rooms, config, { mode: 'room', roomId: room.id });
+
+      drawPdfText(doc, `${roomTitle} — индивидуальный расчёт`, left, y, {
+        fontSize: 13,
+        color: '#0f172a',
+        bold: true,
+      });
+      y += 6;
+      drawPdfText(
+        doc,
+        `Проект: ${plan.name}  •  Площадь: ${room.areaSqM.toFixed(2)} м²  •  Периметр: ${room.perimeterM.toFixed(2)} м`,
+        left,
+        y,
+        { fontSize: 8.5, color: '#475569' }
+      );
+      y += 4;
+      doc.setDrawColor(148, 163, 184);
+      doc.setLineWidth(0.3);
+      doc.line(left, y, right, y);
+      y += 5;
+
+      sectionTitle('1. Площади помещения');
+      rowLine('Площадь пола / потолка:', `${roomSummary.areas.floorAreaSqM.toFixed(2)} м² / ${roomSummary.areas.ceilingAreaSqM.toFixed(2)} м²`);
+      rowLine('Стены брутто (периметр × высота):', `${roomSummary.areas.grossWallAreaSqM.toFixed(2)} м²`);
+      rowLine('Вычет проёмов (окна и двери):', `−${roomSummary.areas.openingsAreaSqM.toFixed(2)} м²`, { color: '#b45309' });
+      rowLine('Чистая площадь стен (Нетто):', `${roomSummary.areas.netWallAreaSqM.toFixed(2)} м²`, { bold: true });
+
+      sectionTitle('2. Отделка помещения');
+      for (const s of roomSummary.surfaces) {
+        if (!s.enabled) continue;
+        const cfg = config[s.kind];
+        ensureSpace(16);
+        rowLine(`${s.label} — ${s.areaSqM.toFixed(2)} м²`, formatPrice(s.totalCost, 'RUB'), { bold: true });
+        rowLine(
+          `   Грунтовка: ${s.areaSqM.toFixed(2)} м² × ${cfg.primerLayers} сл. × ${cfg.primerConsumptionPerSqM} л/м² = ${s.primerAmount.toFixed(2)} л`,
+          formatPrice(s.primerCost, 'RUB'),
+          { size: 8, color: '#475569' }
+        );
+        rowLine(
+          `   ${cfg.finishName}: ${s.areaSqM.toFixed(2)} м² × ${cfg.finishLayers} сл. × ${cfg.finishConsumptionPerSqM} ${cfg.finishUnit}/м² = ${s.finishAmount.toFixed(2)} ${cfg.finishUnit}`,
+          formatPrice(s.finishCost, 'RUB'),
+          { size: 8, color: '#475569' }
+        );
+      }
+      rowLine('Итого отделка по помещению:', formatPrice(roomSummary.totalMaterialsCost, 'RUB'), { bold: true, color: '#0369a1' });
+
+      const roomElecNodes = (plan.electricalNodes || []).filter((n) =>
+        pointInPolygon({ x: n.x, y: n.y }, room.points)
+      );
+      const roomPriced: Array<{ title: string; price: number }> = [];
+      for (const f of roomItems) {
+        if (f.price && f.price > 0) {
+          roomPriced.push({ title: `${f.label} (${Math.round(f.width / 10)}×${Math.round(f.depth / 10)} см)`, price: f.price });
+        }
+      }
+      for (const op of roomOpenings) {
+        if (op.price && op.price > 0) {
+          roomPriced.push({ title: `${op.label || (op.type === 'door' ? 'Дверь' : 'Окно')} (${Math.round(op.width / 10)}×${Math.round(op.height / 10)} см)`, price: op.price });
+        }
+      }
+      for (const led of roomLeds) {
+        const lenM = ledStripLengthM(led);
+        const ledCost = led.price ?? (led.pricePerMeter ? lenM * led.pricePerMeter : 0);
+        if (ledCost > 0) {
+          roomPriced.push({ title: `LED: ${led.label} (${lenM.toFixed(2)} м)`, price: ledCost });
+        }
+      }
+      for (const n of roomElecNodes) {
+        if (n.price && n.price > 0) {
+          roomPriced.push({ title: `Электрика: ${n.label}`, price: n.price });
+        }
+      }
+
+      const roomObjectsTotal = roomPriced.reduce((s, x) => s + x.price, 0);
+      if (roomPriced.length > 0) {
+        sectionTitle('3. Объекты, проёмы и оснащение в помещении');
+        for (const item of roomPriced) {
+          rowLine(item.title, formatPrice(item.price, 'RUB'), { size: 8 });
+        }
+        rowLine('Итого оснащение помещения:', formatPrice(roomObjectsTotal, 'RUB'), { bold: true });
+      }
+
+      ensureSpace(16);
+      y += 3;
+      doc.setDrawColor(2, 132, 199);
+      doc.setFillColor(240, 249, 255);
+      doc.setLineWidth(0.4);
+      doc.rect(left, y - 4, right - left, 12, 'FD');
+      drawPdfText(doc, `ИТОГО ПО ПОМЕЩЕНИЮ «${roomTitle}»:`, left + 3, y + 3, { fontSize: 10, color: '#0f172a', bold: true });
+      drawPdfText(doc, formatPrice(roomSummary.totalMaterialsCost + roomObjectsTotal, 'RUB'), right - 3, y + 3, {
+        fontSize: 11,
+        color: '#0369a1',
+        bold: true,
+        align: 'right',
+      });
+    });
+  }
+
+  doc.save(`${safeName}_smeta.pdf`);
 }

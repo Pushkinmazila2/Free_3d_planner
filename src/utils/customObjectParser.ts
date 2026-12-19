@@ -39,7 +39,24 @@ Return ONLY valid JSON matching:
   "pricePerMeter": 450,
   "price": 2250,
   "currency": "RUB"
-}`;
+}
+
+3) If the item is a paint, primer, or finish material (краска / грунтовка / покрытие):
+Return ONLY valid JSON matching:
+{
+  "type": "material",
+  "materialRole": "paint",
+  "surface": "walls",
+  "name": "Dulux Vinyl Matt 5L",
+  "consumptionPerSqM": 0.12,
+  "recommendedLayers": 2,
+  "packVolume": 5,
+  "unit": "л",
+  "price": 3200,
+  "pricePerUnit": 640,
+  "currency": "RUB"
+}
+("materialRole": "paint" or "primer"; "surface": "walls", "ceiling", or "floor"; "consumptionPerSqM": liters/units per 1 m² per 1 layer).`;
 
 export const CABINET_AI_PROMPT = `Design a detailed kitchen cabinet or modular furniture assembly for a 3D CAD Object Editor, including all structural panels ("parts") and screw/hinge/dowel drilling holes ("holes") in millimeters (mm).
 
@@ -68,7 +85,7 @@ Rules:
 - "axis" for holes is "x", "y", or "z".`;
 
 export interface ParsedCustomObject extends FurnitureCatalogEntry {
-  kind?: 'object' | 'led';
+  kind?: 'object' | 'led' | 'material';
   color?: string;
   parts?: ObjectPart[];
   holes?: DrillHole[];
@@ -82,6 +99,14 @@ export interface ParsedCustomObject extends FurnitureCatalogEntry {
   lumensPerMeter?: number;
   brightnessPercent?: number;
   pricePerMeter?: number;
+  // Material-specific fields when kind === 'material'
+  materialRole?: 'paint' | 'primer';
+  surface?: 'walls' | 'ceiling' | 'floor';
+  consumptionPerSqM?: number;
+  recommendedLayers?: number;
+  packVolume?: number;
+  unit?: string;
+  pricePerUnit?: number;
 }
 
 function clampInt(val: unknown, min: number, max: number, fallback: number): number {
@@ -145,6 +170,58 @@ export function parseCustomObjectJson(raw: string): ParsedCustomObject[] {
     const currency = typeof obj.currency === 'string' && obj.currency.trim()
       ? obj.currency.trim().toUpperCase().slice(0, 6)
       : price !== undefined ? 'RUB' : undefined;
+
+    const isMaterial =
+      String(obj.type || '').toLowerCase() === 'material' ||
+      obj.materialRole === 'paint' ||
+      obj.materialRole === 'primer';
+
+    if (isMaterial) {
+      const materialRole: 'paint' | 'primer' =
+        String(obj.materialRole || '').toLowerCase() === 'primer' ? 'primer' : 'paint';
+      const rawSurface = String(obj.surface || 'walls').toLowerCase();
+      const surface: 'walls' | 'ceiling' | 'floor' =
+        rawSurface === 'ceiling' ? 'ceiling' : rawSurface === 'floor' ? 'floor' : 'walls';
+      const coverage = Number(obj.coverageSqMPerLiter ?? obj.coverage);
+      const consumptionPerSqM =
+        obj.consumptionPerSqM !== undefined && Number(obj.consumptionPerSqM) > 0
+          ? Number(obj.consumptionPerSqM)
+          : Number.isFinite(coverage) && coverage > 0
+          ? Number((1 / coverage).toFixed(3))
+          : materialRole === 'primer'
+          ? 0.15
+          : 0.12;
+      const recommendedLayers = clampInt(obj.recommendedLayers ?? obj.layers, 1, 10, materialRole === 'primer' ? 1 : 2);
+      const packVolume = obj.packVolume !== undefined && Number(obj.packVolume) > 0 ? Number(obj.packVolume) : undefined;
+      const unit = typeof obj.unit === 'string' && obj.unit.trim() ? obj.unit.trim().slice(0, 8) : 'л';
+      const pricePerUnit =
+        obj.pricePerUnit !== undefined && Number.isFinite(Number(obj.pricePerUnit))
+          ? Math.max(0, Number(obj.pricePerUnit))
+          : price !== undefined && packVolume
+          ? Math.round(price / packVolume)
+          : price;
+
+      results.push({
+        kind: 'material',
+        symbol: 'custom_rect',
+        label: name || (materialRole === 'primer' ? 'Грунтовка' : 'Краска'),
+        category: 'Мои объекты',
+        width: 300,
+        depth: 300,
+        height: 400,
+        color: parseHexColor(obj.color, '#e2e8f0'),
+        materialRole,
+        surface,
+        consumptionPerSqM,
+        recommendedLayers,
+        packVolume,
+        unit,
+        pricePerUnit,
+        price,
+        currency,
+      });
+      continue;
+    }
 
     const isLed =
       String(obj.type || '').toLowerCase() === 'led' ||

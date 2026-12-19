@@ -27,6 +27,7 @@ export interface Point {
 
 export interface Wall {
   id: string;
+  label?: string;
   x1: number;
   y1: number;
   x2: number;
@@ -41,6 +42,7 @@ export interface Opening {
   id: string;
   wallId: string;
   type: 'door' | 'window';
+  label?: string;
   offset: number; // 0..1 along wall
   width: number; // mm
   height: number; // mm
