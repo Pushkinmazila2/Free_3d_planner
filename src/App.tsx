@@ -65,10 +65,8 @@ import {
   formatArea,
   formatLength,
   getRoomContents,
-  uid,
-  wallLength,
-} from './utils/geometry';
   recomputeOpeningsForUpdatedWalls,
+  uid,
   wallAngleDeg,
   wallLength,
 } from './utils/geometry';
