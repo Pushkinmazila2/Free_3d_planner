@@ -1,5 +1,6 @@
 import { jsPDF } from 'jspdf';
 import { DrillHole, ObjectPart } from '../types/cad';
+import { drawPdfText } from './pdfUnicodeText';
 
 export interface ObjectBlueprintData {
   name: string;
@@ -10,6 +11,7 @@ export interface ObjectBlueprintData {
   parts: ObjectPart[];
   holes: DrillHole[];
   price?: number;
+  modules?: ObjectBlueprintData[];
 }
 
 function computeObjectBounds(parts: ObjectPart[]) {
@@ -38,8 +40,12 @@ function computeObjectBounds(parts: ObjectPart[]) {
   };
 }
 
-export function exportObjectToPdf(data: ObjectBlueprintData): void {
-  const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a3' });
+function renderBlueprintPage(
+  doc: jsPDF,
+  data: ObjectBlueprintData,
+  pageNum: number,
+  totalPages: number
+): void {
   const pageW = 420;
   const pageH = 297;
   const b = computeObjectBounds(data.parts);
@@ -69,11 +75,21 @@ export function exportObjectToPdf(data: ObjectBlueprintData): void {
   const topOriginY = frontOriginY + gapMm;
 
   // View Titles
-  doc.setFontSize(8.5);
-  doc.setTextColor(30, 41, 59);
-  doc.text(`Вид спереди (X-Z)  ${Math.round(b.w)} × ${Math.round(b.h)} мм`, frontOriginX, zoneY + 4);
-  doc.text(`Вид сбоку (Y-Z)  ${Math.round(b.d)} × ${Math.round(b.h)} мм`, sideOriginX, zoneY + 4);
-  doc.text(`Вид сверху (X-Y)  ${Math.round(b.w)} × ${Math.round(b.d)} мм`, topOriginX, topOriginY - 3);
+  drawPdfText(doc, `Вид спереди (X-Z)  ${Math.round(b.w)} × ${Math.round(b.h)} мм`, frontOriginX, zoneY + 4, {
+    fontSize: 8.5,
+    color: '#1e293b',
+    bold: true,
+  });
+  drawPdfText(doc, `Вид сбоку (Y-Z)  ${Math.round(b.d)} × ${Math.round(b.h)} мм`, sideOriginX, zoneY + 4, {
+    fontSize: 8.5,
+    color: '#1e293b',
+    bold: true,
+  });
+  drawPdfText(doc, `Вид сверху (X-Y)  ${Math.round(b.w)} × ${Math.round(b.d)} мм`, topOriginX, topOriginY - 3, {
+    fontSize: 8.5,
+    color: '#1e293b',
+    bold: true,
+  });
 
   // Draw parts across all 3 orthographic projections
   doc.setDrawColor(15, 23, 42);
@@ -101,14 +117,12 @@ export function exportObjectToPdf(data: ObjectBlueprintData): void {
 
   // Draw drill holes across views
   doc.setDrawColor(220, 38, 38);
-  doc.setTextColor(220, 38, 38);
-  doc.setFontSize(6.5);
   data.holes.forEach((h, idx) => {
     const r = Math.max(0.8, (h.diameterMm / 2) * scale);
     const fx = frontOriginX + (h.x - b.minX) * scale;
     const fz = frontOriginY - h.z * scale;
     doc.circle(fx, fz, r);
-    doc.text(`${idx + 1}`, fx + r + 0.8, fz - 0.5);
+    drawPdfText(doc, `${idx + 1}`, fx + r + 0.8, fz - 0.5, { fontSize: 6.5, color: '#dc2626' });
 
     const sy = sideOriginX + (h.y - b.minY) * scale;
     const sz = sideOriginY - h.z * scale;
@@ -121,27 +135,38 @@ export function exportObjectToPdf(data: ObjectBlueprintData): void {
 
   // Overall dimension callouts (Front W & H, Top D)
   doc.setDrawColor(2, 132, 199);
-  doc.setTextColor(2, 132, 199);
-  doc.setFontSize(7.5);
   doc.setLineWidth(0.2);
   // Front bottom width
   doc.line(frontOriginX, frontOriginY + 5, frontOriginX + b.w * scale, frontOriginY + 5);
-  doc.text(`${Math.round(b.w)} мм`, frontOriginX + (b.w * scale) / 2, frontOriginY + 4, { align: 'center' });
+  drawPdfText(doc, `${Math.round(b.w)} мм`, frontOriginX + (b.w * scale) / 2, frontOriginY + 4, {
+    fontSize: 7.5,
+    color: '#0284c7',
+    align: 'center',
+  });
   // Top left depth
   doc.line(topOriginX - 4, topOriginY, topOriginX - 4, topOriginY + b.d * scale);
-  doc.text(`${Math.round(b.d)}`, topOriginX - 5, topOriginY + (b.d * scale) / 2, { align: 'right' });
+  drawPdfText(doc, `${Math.round(b.d)}`, topOriginX - 5, topOriginY + (b.d * scale) / 2, {
+    fontSize: 7.5,
+    color: '#0284c7',
+    align: 'right',
+  });
 
   // Right Specification Zone (Parts table + Holes table)
   const specX = 278;
   let curY = 14;
-  doc.setTextColor(15, 23, 42);
-  doc.setFontSize(9.5);
-  doc.text(`Спецификация деталей (${data.parts.length} шт.)`, specX, curY);
+  drawPdfText(doc, `Спецификация деталей (${data.parts.length} шт.)`, specX, curY, {
+    fontSize: 9.5,
+    color: '#0f172a',
+    bold: true,
+  });
   curY += 5;
 
-  doc.setFontSize(7);
   doc.setDrawColor(148, 163, 184);
-  doc.text('№   Форма      Ш × Г × В (мм)         X, Y, Z (мм)', specX, curY);
+  drawPdfText(doc, '№   Форма      Ш × Г × В (мм)         X, Y, Z (мм)', specX, curY, {
+    fontSize: 7,
+    color: '#475569',
+    bold: true,
+  });
   curY += 2;
   doc.line(specX, curY, pageW - 10, curY);
   curY += 4;
@@ -150,20 +175,32 @@ export function exportObjectToPdf(data: ObjectBlueprintData): void {
     const shapeTxt = p.shape === 'round' ? 'Цил.' : 'Плита';
     const dimTxt = `${Math.round(p.width)}×${Math.round(p.depth)}×${Math.round(p.height)}`;
     const posTxt = `${Math.round(p.offsetX)}, ${Math.round(p.offsetY)}, ${Math.round(p.offsetZ)}`;
-    doc.text(`${idx + 1}.  ${shapeTxt}    ${dimTxt.padEnd(18, ' ')} ${posTxt}`, specX, curY);
+    drawPdfText(doc, `${idx + 1}.  ${shapeTxt}    ${dimTxt.padEnd(18, ' ')} ${posTxt}`, specX, curY, {
+      fontSize: 7,
+      color: '#0f172a',
+    });
     curY += 4.3;
   });
   if (data.parts.length > 24) {
-    doc.text(`... и ещё ${data.parts.length - 24} деталей`, specX, curY);
+    drawPdfText(doc, `... и ещё ${data.parts.length - 24} деталей`, specX, curY, {
+      fontSize: 7,
+      color: '#64748b',
+    });
     curY += 5;
   }
 
   curY += 4;
-  doc.setFontSize(9.5);
-  doc.text(`Карта присадки / отверстия (${data.holes.length} шт.)`, specX, curY);
+  drawPdfText(doc, `Карта присадки / отверстия (${data.holes.length} шт.)`, specX, curY, {
+    fontSize: 9.5,
+    color: '#0f172a',
+    bold: true,
+  });
   curY += 5;
-  doc.setFontSize(7);
-  doc.text('№   Назначение          Ø×Глуб.  Ось   X, Y, Z (мм)', specX, curY);
+  drawPdfText(doc, '№   Назначение          Ø×Глуб.  Ось   X, Y, Z (мм)', specX, curY, {
+    fontSize: 7,
+    color: '#475569',
+    bold: true,
+  });
   curY += 2;
   doc.line(specX, curY, pageW - 10, curY);
   curY += 4;
@@ -172,7 +209,10 @@ export function exportObjectToPdf(data: ObjectBlueprintData): void {
     const lbl = (h.label || 'Отв.').slice(0, 15).padEnd(15, ' ');
     const spec = `Ø${h.diameterMm}×${h.depthMm}`.padEnd(8, ' ');
     const pos = `${Math.round(h.x)}, ${Math.round(h.y)}, ${Math.round(h.z)}`;
-    doc.text(`${idx + 1}.  ${lbl} ${spec}  ${h.axis.toUpperCase()}    ${pos}`, specX, curY);
+    drawPdfText(doc, `${idx + 1}.  ${lbl} ${spec}  ${h.axis.toUpperCase()}    ${pos}`, specX, curY, {
+      fontSize: 7,
+      color: '#0f172a',
+    });
     curY += 4.3;
   });
 
@@ -189,14 +229,42 @@ export function exportObjectToPdf(data: ObjectBlueprintData): void {
   doc.line(tbX, tbY + 23, tbX + tbW, tbY + 23);
   doc.line(tbX + 125, tbY + 12, tbX + 125, tbY + tbH);
 
-  doc.setFontSize(10.5);
-  doc.text(data.name, tbX + 5, tbY + 8);
-  doc.setFontSize(8.5);
+  drawPdfText(doc, data.name, tbX + 5, tbY + 8, { fontSize: 10.5, color: '#0f172a', bold: true });
   const priceStr = data.price !== undefined ? ` • ${data.price} ₽` : '';
-  doc.text(`${data.category} • ${Math.round(b.w)}×${Math.round(b.d)}×${Math.round(b.h)} мм${priceStr}`, tbX + 5, tbY + 19);
-  doc.text(`Деталей: ${data.parts.length} • Отверстий: ${data.holes.length}`, tbX + 5, tbY + 30);
-  doc.text(`М 1:${Math.max(1, Math.round(1 / scale))}`, tbX + 155, tbY + 19, { align: 'center' });
-  doc.text(`Лист 1`, tbX + 155, tbY + 30, { align: 'center' });
+  drawPdfText(
+    doc,
+    `${data.category} • ${Math.round(b.w)}×${Math.round(b.d)}×${Math.round(b.h)} мм${priceStr}`,
+    tbX + 5,
+    tbY + 19,
+    { fontSize: 8.5, color: '#0f172a' }
+  );
+  drawPdfText(doc, `Деталей: ${data.parts.length} • Отверстий: ${data.holes.length}`, tbX + 5, tbY + 30, {
+    fontSize: 8.5,
+    color: '#0f172a',
+  });
+  drawPdfText(doc, `М 1:${Math.max(1, Math.round(1 / scale))}`, tbX + 155, tbY + 19, {
+    fontSize: 8.5,
+    color: '#0f172a',
+    align: 'center',
+  });
+  drawPdfText(doc, `Лист ${pageNum}/${totalPages}`, tbX + 155, tbY + 30, {
+    fontSize: 8.5,
+    color: '#0f172a',
+    align: 'center',
+  });
+}
+
+export function exportObjectToPdf(data: ObjectBlueprintData): void {
+  const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a3' });
+  const extraModules = data.modules && data.modules.length > 1 ? data.modules : [];
+  const totalPages = 1 + extraModules.length;
+
+  renderBlueprintPage(doc, data, 1, totalPages);
+
+  extraModules.forEach((mod, idx) => {
+    doc.addPage('a3', 'landscape');
+    renderBlueprintPage(doc, mod, idx + 2, totalPages);
+  });
 
   const safeName = (data.name || 'object-blueprint').replace(/[^\wа-яА-ЯёЁ-]+/g, '_');
   doc.save(`${safeName}_blueprint.pdf`);

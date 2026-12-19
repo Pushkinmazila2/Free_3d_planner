@@ -3,6 +3,7 @@ import * as pdfjsLib from 'pdfjs-dist';
 import pdfjsWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { DEFAULT_EXPORT_OPTIONS, DetectedRoom, ExportOptions, FloorPlanState, UnderlayImage } from '../types/cad';
 import { collectAutoDimensionRays, formatArea, formatLength, getOpeningWorldGeometry, wallLength } from '../utils/geometry';
+import { drawPdfText } from './pdfUnicodeText';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfjsWorkerUrl;
 
@@ -134,15 +135,13 @@ export function exportToPdf(
       const by = ty(d.y2 + ny * d.offset);
       doc.setLineWidth(0.25);
       doc.line(ax, ay, bx, by);
-      doc.text(formatLength(len, plan.units), (ax + bx) / 2, (ay + by) / 2 - 1.5, { align: 'center' });
+      drawPdfText(doc, formatLength(len, plan.units), (ax + bx) / 2, (ay + by) / 2 - 1.5, { fontSize: 8, color: '#0284c7', align: 'center' });
     }
   }
 
   const autoRays = collectAutoDimensionRays(plan.walls, plan.openings, plan.furniture, options);
   if (autoRays.length > 0) {
     doc.setDrawColor(217, 119, 6);
-    doc.setTextColor(217, 119, 6);
-    doc.setFontSize(7);
     doc.setLineWidth(0.2);
     for (const r of autoRays) {
       const x1 = tx(r.from.x);
@@ -150,23 +149,19 @@ export function exportToPdf(
       const x2 = tx(r.to.x);
       const y2 = ty(r.to.y);
       doc.line(x1, y1, x2, y2);
-      doc.text(formatLength(r.distanceMm, plan.units), (x1 + x2) / 2, (y1 + y2) / 2 - 1, { align: 'center' });
+      drawPdfText(doc, formatLength(r.distanceMm, plan.units), (x1 + x2) / 2, (y1 + y2) / 2 - 1, { fontSize: 7, color: '#d97706', align: 'center' });
     }
   }
 
   // Room areas & labels
   if (options.showLabels) {
-    doc.setTextColor(15, 23, 42);
-    doc.setFontSize(9);
     for (const l of plan.labels) {
-      doc.text(l.text, tx(l.x), ty(l.y), { align: 'center' });
+      drawPdfText(doc, l.text, tx(l.x), ty(l.y), { fontSize: 9, color: '#0f172a', align: 'center', bold: true });
     }
   }
   if (options.showRooms) {
-    doc.setTextColor(3, 105, 161);
-    doc.setFontSize(8);
     for (const r of rooms) {
-      doc.text(formatArea(r.areaSqM, plan.units), tx(r.centroid.x), ty(r.centroid.y + 220), { align: 'center' });
+      drawPdfText(doc, formatArea(r.areaSqM, plan.units), tx(r.centroid.x), ty(r.centroid.y + 220), { fontSize: 8, color: '#0369a1', align: 'center' });
     }
   }
 
@@ -192,29 +187,24 @@ export function exportToPdf(
     doc.line(tbX, tbY + 26, tbX + tbW, tbY + 26);
     doc.line(tbX + 125, tbY + 14, tbX + 125, tbY + tbH);
 
-    doc.setTextColor(15, 23, 42);
-    doc.setFontSize(11);
-    doc.text(plan.name, tbX + 5, tbY + 9);
-    doc.setFontSize(9);
-    doc.text(`План этажа • Помещений: ${rooms.length} • S = ${formatArea(totalArea, plan.units)}`, tbX + 5, tbY + 21);
-    doc.text(`ГОСТ 21.501-2018`, tbX + 5, tbY + 33);
-    doc.text(`М 1:${scaleRatio}`, tbX + 155, tbY + 21, { align: 'center' });
-    doc.text(`Лист 1`, tbX + 155, tbY + 33, { align: 'center' });
+    drawPdfText(doc, plan.name, tbX + 5, tbY + 9, { fontSize: 11, color: '#0f172a', bold: true });
+    drawPdfText(doc, `План этажа • Помещений: ${rooms.length} • S = ${formatArea(totalArea, plan.units)}`, tbX + 5, tbY + 21, { fontSize: 9, color: '#0f172a' });
+    drawPdfText(doc, `ГОСТ 21.501-2018`, tbX + 5, tbY + 33, { fontSize: 9, color: '#0f172a' });
+    drawPdfText(doc, `М 1:${scaleRatio}`, tbX + 155, tbY + 21, { fontSize: 9, color: '#0f172a', align: 'center' });
+    drawPdfText(doc, `Лист 1`, tbX + 155, tbY + 33, { fontSize: 9, color: '#0f172a', align: 'center' });
   } else {
     const tbY = pageH - margin - 16;
     doc.setDrawColor(30, 41, 59);
     doc.setLineWidth(0.35);
     doc.line(margin - 4, tbY, pageW - margin + 4, tbY);
-    doc.setTextColor(15, 23, 42);
-    doc.setFontSize(11);
-    doc.text(`PlanDraft CAD — ${plan.name}`, margin, tbY + 7);
+    drawPdfText(doc, `PlanDraft CAD — ${plan.name}`, margin, tbY + 7, { fontSize: 11, color: '#0f172a', bold: true });
 
-    doc.setFontSize(9);
-    doc.setTextColor(71, 85, 105);
-    doc.text(
+    drawPdfText(
+      doc,
       `Масштаб ~ 1:${scaleRatio}  |  Помещений: ${rooms.length}  |  Общая площадь: ${formatArea(totalArea, plan.units)}  |  Стен: ${plan.walls.length}`,
       margin,
-      tbY + 13
+      tbY + 13,
+      { fontSize: 9, color: '#475569' }
     );
   }
 

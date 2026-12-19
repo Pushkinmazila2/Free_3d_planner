@@ -322,6 +322,20 @@ select {
   border-left: 1px solid var(--border-strong);
 }
 
+.resize-splitter {
+  width: 5px;
+  flex-shrink: 0;
+  cursor: col-resize;
+  background: transparent;
+  transition: background 0.15s;
+  position: relative;
+  z-index: 6;
+}
+.resize-splitter:hover,
+.resize-splitter:active {
+  background: rgba(56, 189, 248, 0.55);
+}
+
 .pane-badge {
   position: absolute;
   top: 10px;

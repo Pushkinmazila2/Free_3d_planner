@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import { Copy, Download, Eye, Layers, Plus, Save, Sparkles, Trash2, Wrench, X } from 'lucide-react';
+import { Copy, Download, Eye, Layers, Maximize2, Minimize2, Plus, Save, Sparkles, Trash2, Wrench, X } from 'lucide-react';
 import { exportObjectToDxf, exportObjectToPdf } from '../io/objectCadExport';
 import { DrillHole, ObjectPart } from '../types/cad';
 import { FURNITURE_CATALOG, FURNITURE_CATEGORIES, FurnitureCatalogEntry } from '../data/furnitureCatalog';
@@ -119,6 +119,12 @@ export const ObjectEditorModal: React.FC<ObjectEditorModalProps> = ({
   const [aiJson, setAiJson] = useState('');
   const [aiError, setAiError] = useState<string | null>(null);
   const [copiedMsg, setCopiedMsg] = useState(false);
+  const [modalSize, setModalSize] = useState<{ w: number; h: number }>(() => ({
+    w: Math.min(1280, Math.round(window.innerWidth * 0.92)),
+    h: Math.round(window.innerHeight * 0.88),
+  }));
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [panelWidth, setPanelWidth] = useState(380);
 
   // Assembly mode state
   const [assemblyModules, setAssemblyModules] = useState<AssemblyModule[]>(() => [
@@ -461,6 +467,19 @@ export const ObjectEditorModal: React.FC<ObjectEditorModalProps> = ({
   const handleExportPdf = () => {
     const obj = buildCurrentObject();
     if (!obj) return;
+    const modules =
+      editorMode === 'assembly' && assemblyModules.length > 0
+        ? assemblyModules.map((m) => ({
+            name: m.label,
+            category,
+            width: m.width,
+            depth: m.depth,
+            height: m.height,
+            parts: m.parts,
+            holes: m.holes,
+            price: m.price,
+          }))
+        : undefined;
     exportObjectToPdf({
       name: obj.label,
       category: obj.category,
@@ -470,6 +489,7 @@ export const ObjectEditorModal: React.FC<ObjectEditorModalProps> = ({
       parts: obj.parts || [],
       holes: obj.holes || [],
       price: obj.price,
+      modules,
     });
   };
 
@@ -497,18 +517,64 @@ export const ObjectEditorModal: React.FC<ObjectEditorModalProps> = ({
     setTimeout(() => URL.revokeObjectURL(url), 1500);
   };
 
+  const startModalResize = (
+    e: React.MouseEvent,
+    axes: { horizontal?: boolean; vertical?: boolean }
+  ) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const startW = modalSize.w;
+    const startH = modalSize.h;
+    const onMove = (ev: MouseEvent) => {
+      setModalSize({
+        w: axes.horizontal
+          ? Math.max(720, Math.min(window.innerWidth - 20, startW + (ev.clientX - startX) * 2))
+          : startW,
+        h: axes.vertical
+          ? Math.max(480, Math.min(window.innerHeight - 20, startH + (ev.clientY - startY) * 2))
+          : startH,
+      });
+    };
+    const onUp = () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  };
+
+  const startPanelResize = (e: React.MouseEvent) => {
+    e.preventDefault();
+    const startX = e.clientX;
+    const startW = panelWidth;
+    const onMove = (ev: MouseEvent) => {
+      const next = Math.max(280, Math.min(Math.min(720, modalSize.w - 260), startW - (ev.clientX - startX)));
+      setPanelWidth(next);
+    };
+    const onUp = () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  };
+
   return (
     <div className="modal-backdrop" style={{ zIndex: 300 }}>
       <div
         className="modal-card"
         style={{
-          width: '92vw',
-          height: '88vh',
-          maxWidth: 1280,
+          width: isFullscreen ? '98vw' : modalSize.w,
+          height: isFullscreen ? '96vh' : modalSize.h,
+          maxWidth: '98vw',
+          maxHeight: '96vh',
           padding: 0,
           overflow: 'hidden',
           display: 'flex',
           flexDirection: 'column',
+          position: 'relative',
         }}
       >
         {/* Studio Header */}
@@ -585,6 +651,14 @@ export const ObjectEditorModal: React.FC<ObjectEditorModalProps> = ({
             <button type="button" className="btn btn-accent" onClick={handleSave}>
               <Save size={14} /> Сохранить в библиотеку
             </button>
+            <button
+              type="button"
+              className="btn btn-icon"
+              onClick={() => setIsFullscreen((v) => !v)}
+              title={isFullscreen ? 'Восстановить размер окна' : 'Развернуть окно конструктора'}
+            >
+              {isFullscreen ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
+            </button>
             <button type="button" className="btn btn-icon" onClick={onClose}>
               <X size={15} />
             </button>
@@ -601,10 +675,16 @@ export const ObjectEditorModal: React.FC<ObjectEditorModalProps> = ({
             </div>
           </div>
 
+          <div
+            className="resize-splitter"
+            onMouseDown={startPanelResize}
+            title="Потяните, чтобы расширить или сузить панель параметров"
+          />
+
           {/* Right Constructor Panel */}
           <div
             style={{
-              width: 380,
+              width: panelWidth,
               borderLeft: '1px solid var(--border-subtle)',
               background: 'var(--bg-panel)',
               display: 'flex',
@@ -612,6 +692,7 @@ export const ObjectEditorModal: React.FC<ObjectEditorModalProps> = ({
               overflowY: 'auto',
               padding: 12,
               gap: 10,
+              flexShrink: 0,
             }}
           >
             {/* General Module Meta */}
@@ -1124,6 +1205,47 @@ export const ObjectEditorModal: React.FC<ObjectEditorModalProps> = ({
             )}
           </div>
         </div>
+        {!isFullscreen && (
+          <>
+            <div
+              onMouseDown={(e) => startModalResize(e, { horizontal: true })}
+              title="Растянуть/сузить окно по ширине"
+              style={{
+                position: 'absolute',
+                top: 46,
+                right: 0,
+                bottom: 14,
+                width: 6,
+                cursor: 'ew-resize',
+              }}
+            />
+            <div
+              onMouseDown={(e) => startModalResize(e, { vertical: true })}
+              title="Растянуть/сузить окно по высоте"
+              style={{
+                position: 'absolute',
+                left: 0,
+                right: 14,
+                bottom: 0,
+                height: 6,
+                cursor: 'ns-resize',
+              }}
+            />
+            <div
+              onMouseDown={(e) => startModalResize(e, { horizontal: true, vertical: true })}
+              title="Изменить размер окна конструктора"
+              style={{
+                position: 'absolute',
+                right: 0,
+                bottom: 0,
+                width: 14,
+                height: 14,
+                cursor: 'nwse-resize',
+                background: 'linear-gradient(135deg, transparent 50%, rgba(56,189,248,0.65) 50%)',
+              }}
+            />
+          </>
+        )}
       </div>
     </div>
   );

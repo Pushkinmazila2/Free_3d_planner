@@ -127,6 +127,42 @@ export function App() {
 
   const [tool, setTool] = useState<ToolType>('select');
   const [viewMode, setViewMode] = useState<ViewMode>('split');
+  const [drawerWidth, setDrawerWidth] = useState<number>(() =>
+    typeof window !== 'undefined' && window.innerWidth <= 1560 ? 196 : 210
+  );
+  const [inspectorWidth, setInspectorWidth] = useState<number>(() =>
+    typeof window !== 'undefined' && window.innerWidth <= 1560 ? 232 : 252
+  );
+  const [splitRatio, setSplitRatio] = useState<number>(50);
+  const viewportAreaRef = useRef<HTMLElement>(null);
+
+  const startZoneResize = (zone: 'drawer' | 'split' | 'inspector', e: React.MouseEvent) => {
+    e.preventDefault();
+    const startX = e.clientX;
+    const startDrawer = drawerWidth;
+    const startInspector = inspectorWidth;
+
+    const onMove = (ev: MouseEvent) => {
+      const dx = ev.clientX - startX;
+      if (zone === 'drawer') {
+        setDrawerWidth(Math.max(155, Math.min(400, startDrawer + dx)));
+      } else if (zone === 'inspector') {
+        setInspectorWidth(Math.max(190, Math.min(480, startInspector - dx)));
+      } else if (zone === 'split' && viewportAreaRef.current) {
+        const rect = viewportAreaRef.current.getBoundingClientRect();
+        if (rect.width > 0) {
+          const pct = ((ev.clientX - rect.left) / rect.width) * 100;
+          setSplitRatio(Math.max(20, Math.min(80, pct)));
+        }
+      }
+    };
+    const onUp = () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  };
   const [selection, setSelection] = useState<SelectionItem[]>([]);
   const [customObjects, setCustomObjects] = useState<ParsedCustomObject[]>(() => {
     try {
@@ -1044,7 +1080,8 @@ export function App() {
 
         {/* Grouped Electrical Tools Drawer */}
         {(tool === 'panel' || tool === 'junction' || tool === 'outlet' || tool === 'switch' || tool === 'low_voltage') && (
-          <aside className="furniture-drawer">
+          <>
+          <aside className="furniture-drawer" style={{ width: drawerWidth }}>
             <div className="drawer-header">
               <span>Электрика и слаботочка</span>
             </div>
@@ -1098,11 +1135,18 @@ export function App() {
               </button>
             </div>
           </aside>
+          <div
+            className="resize-splitter"
+            onMouseDown={(e) => startZoneResize('drawer', e)}
+            title="Потяните, чтобы изменить ширину левого меню"
+          />
+          </>
         )}
 
         {/* Furniture Catalog Drawer */}
         {tool === 'furniture' && (
-          <aside className="furniture-drawer">
+          <>
+          <aside className="furniture-drawer" style={{ width: drawerWidth }}>
             <div className="drawer-header">
               <span>Библиотека объектов</span>
               <button
@@ -1190,12 +1234,21 @@ export function App() {
               ))}
             </div>
           </aside>
+          <div
+            className="resize-splitter"
+            onMouseDown={(e) => startZoneResize('drawer', e)}
+            title="Потяните, чтобы изменить ширину каталога"
+          />
+          </>
         )}
 
         {/* Center Viewport */}
-        <main className="viewport-area">
+        <main className="viewport-area" ref={viewportAreaRef}>
           {(viewMode === '2d' || viewMode === 'split') && (
-            <div className="viewport-pane">
+            <div
+              className="viewport-pane"
+              style={viewMode === 'split' ? { flex: `0 0 ${splitRatio}%` } : undefined}
+            >
               <div className="pane-badge">2D Чертёж</div>
               <Canvas2D
                 plan={plan}
@@ -1221,16 +1274,30 @@ export function App() {
             </div>
           )}
 
+          {viewMode === 'split' && (
+            <div
+              className="resize-splitter"
+              onMouseDown={(e) => startZoneResize('split', e)}
+              title="Потяните, чтобы изменить ширину зон 2D / 3D"
+            />
+          )}
+
           {(viewMode === '3d' || viewMode === 'split') && (
-            <div className="viewport-pane">
+            <div className="viewport-pane" style={{ flex: 1 }}>
               <div className="pane-badge">3D Модель (Three.js)</div>
               <Preview3D plan={plan} rooms={rooms} />
             </div>
           )}
         </main>
 
+        <div
+          className="resize-splitter"
+          onMouseDown={(e) => startZoneResize('inspector', e)}
+          title="Потяните, чтобы изменить ширину правой панели свойств"
+        />
+
         {/* Right Inspector */}
-        <aside className="inspector">
+        <aside className="inspector" style={{ width: inspectorWidth }}>
           {/* Selected Element */}
           <div className="inspector-section">
             <div className="inspector-title">
