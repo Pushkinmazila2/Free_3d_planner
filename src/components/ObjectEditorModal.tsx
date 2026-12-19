@@ -1,7 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import { Copy, Eye, Layers, Plus, Save, Sparkles, Trash2, Wrench, X } from 'lucide-react';
+import { Copy, Download, Eye, Layers, Plus, Save, Sparkles, Trash2, Wrench, X } from 'lucide-react';
+import { exportObjectToDxf, exportObjectToPdf } from '../io/objectCadExport';
 import { DrillHole, ObjectPart } from '../types/cad';
 import { FURNITURE_CATALOG, FURNITURE_CATEGORIES, FurnitureCatalogEntry } from '../data/furnitureCatalog';
 import {
@@ -345,9 +346,9 @@ export const ObjectEditorModal: React.FC<ObjectEditorModalProps> = ({
     );
   };
 
-  const handleSave = () => {
+  const buildCurrentObject = (): ParsedCustomObject | null => {
     if (editorMode === 'assembly') {
-      if (assemblyModules.length === 0) return;
+      if (assemblyModules.length === 0) return null;
       const mergedParts: ObjectPart[] = [];
       const mergedHoles: DrillHole[] = [];
       let sumPrice = 0;
@@ -409,7 +410,7 @@ export const ObjectEditorModal: React.FC<ObjectEditorModalProps> = ({
       }));
 
       const manualPrice = price.trim() === '' ? (hasPrice ? sumPrice : undefined) : Math.max(0, Number(price) || 0);
-      onSave({
+      return {
         kind: 'object',
         symbol: 'custom_rect',
         label: name.trim() || 'Комплект модулей',
@@ -423,11 +424,10 @@ export const ObjectEditorModal: React.FC<ObjectEditorModalProps> = ({
         powerWatts: sumWatts > 0 ? sumWatts : undefined,
         price: manualPrice,
         currency: manualPrice !== undefined ? 'RUB' : undefined,
-      });
-      return;
+      };
     }
 
-    if (parts.length === 0) return;
+    if (parts.length === 0) return null;
     let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity, maxZ = 0;
     for (const pt of parts) {
       minX = Math.min(minX, pt.offsetX - pt.width / 2);
@@ -437,7 +437,7 @@ export const ObjectEditorModal: React.FC<ObjectEditorModalProps> = ({
       maxZ = Math.max(maxZ, pt.offsetZ + pt.height);
     }
     const numericPrice = price.trim() === '' ? undefined : Math.max(0, Number(price) || 0);
-    onSave({
+    return {
       kind: 'object',
       symbol: 'custom_rect',
       label: name.trim() || 'Свой модуль',
@@ -450,7 +450,51 @@ export const ObjectEditorModal: React.FC<ObjectEditorModalProps> = ({
       holes,
       price: numericPrice,
       currency: numericPrice !== undefined ? 'RUB' : undefined,
+    };
+  };
+
+  const handleSave = () => {
+    const obj = buildCurrentObject();
+    if (obj) onSave(obj);
+  };
+
+  const handleExportPdf = () => {
+    const obj = buildCurrentObject();
+    if (!obj) return;
+    exportObjectToPdf({
+      name: obj.label,
+      category: obj.category,
+      width: obj.width,
+      depth: obj.depth,
+      height: obj.height,
+      parts: obj.parts || [],
+      holes: obj.holes || [],
+      price: obj.price,
     });
+  };
+
+  const handleExportDxf = () => {
+    const obj = buildCurrentObject();
+    if (!obj) return;
+    const dxf = exportObjectToDxf({
+      name: obj.label,
+      category: obj.category,
+      width: obj.width,
+      depth: obj.depth,
+      height: obj.height,
+      parts: obj.parts || [],
+      holes: obj.holes || [],
+      price: obj.price,
+    });
+    const blob = new Blob([dxf], { type: 'application/dxf;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${(obj.label || 'object').replace(/[^\wа-яА-ЯёЁ-]+/g, '_')}.dxf`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
   };
 
   return (
@@ -521,6 +565,22 @@ export const ObjectEditorModal: React.FC<ObjectEditorModalProps> = ({
               }}
             >
               Шаблон: Шкаф 600
+            </button>
+            <button
+              type="button"
+              className="btn"
+              onClick={handleExportPdf}
+              title="Экспорт подробного чертежа (3 проекции, спецификация деталей, карта присадки) в PDF A3"
+            >
+              <Download size={13} /> PDF
+            </button>
+            <button
+              type="button"
+              className="btn"
+              onClick={handleExportDxf}
+              title="Экспорт 3 проекций и отверстий в AutoCAD DXF"
+            >
+              <Download size={13} /> CAD (DXF)
             </button>
             <button type="button" className="btn btn-accent" onClick={handleSave}>
               <Save size={14} /> Сохранить в библиотеку

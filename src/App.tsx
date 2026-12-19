@@ -885,26 +885,6 @@ export function App() {
           </button>
           <button
             className="btn"
-            onClick={() => {
-              updatePlan((prev) => {
-                let nodes = prev.electricalNodes || [];
-                if (!nodes.some((n) => n.kind === 'panel')) {
-                  nodes = [
-                    { id: uid('el'), kind: 'panel', label: 'ЩР 1', x: 300, y: 300, elevationMm: 1500 },
-                    ...nodes,
-                  ];
-                }
-                const routes = autoRouteElectrical(nodes, prev.furniture);
-                return { ...prev, electricalNodes: nodes, electricalRoutes: routes };
-              });
-              notify('Проводка автоматически проложена от щитка через распаечные коробки');
-            }}
-            title="Автоматически проложить провода от щитка через распаечные коробки ко всем розеткам и слаботочке"
-          >
-            <Zap size={14} color="#ef4444" /> Авто-проводка
-          </button>
-          <button
-            className="btn"
             onClick={() => setCalcOpen(true)}
             title="Калькулятор отделки (стены, потолок, пол, грунт, стоимость)"
           >
@@ -1019,12 +999,6 @@ export function App() {
             { id: 'text' as ToolType, label: 'Текст', icon: <Type size={18} /> },
             { id: 'furniture' as ToolType, label: 'Мебель', icon: <Armchair size={18} /> },
             { id: 'led' as ToolType, label: 'LED', icon: <Lightbulb size={18} /> },
-            { id: 'panel' as ToolType, label: 'Щиток', icon: <Zap size={18} /> },
-            { id: 'junction' as ToolType, label: 'Распайка', icon: <CircleDot size={18} /> },
-            { id: 'outlet' as ToolType, label: 'Розетка', icon: <Plug size={18} /> },
-            { id: 'switch' as ToolType, label: 'Выкл.', icon: <ToggleLeft size={18} /> },
-            { id: 'low_voltage' as ToolType, label: 'Слабот.', icon: <Wifi size={18} /> },
-            { id: 'eraser' as ToolType, label: 'Удалить', icon: <Eraser size={18} /> },
           ].map((t) => (
             <button
               key={t.id}
@@ -1035,7 +1009,96 @@ export function App() {
               <span>{t.label}</span>
             </button>
           ))}
+
+          <button
+            className={`tool-btn ${
+              tool === 'panel' || tool === 'junction' || tool === 'outlet' || tool === 'switch' || tool === 'low_voltage'
+                ? 'active'
+                : ''
+            }`}
+            onClick={() => {
+              if (
+                tool !== 'panel' &&
+                tool !== 'junction' &&
+                tool !== 'outlet' &&
+                tool !== 'switch' &&
+                tool !== 'low_voltage'
+              ) {
+                setTool('outlet');
+              }
+            }}
+            title="Электрика и слаботочка"
+          >
+            <Zap size={18} />
+            <span>Электрика</span>
+          </button>
+
+          <button
+            className={`tool-btn ${tool === 'eraser' ? 'active' : ''}`}
+            onClick={() => setTool('eraser')}
+          >
+            <Eraser size={18} />
+            <span>Удалить</span>
+          </button>
         </aside>
+
+        {/* Grouped Electrical Tools Drawer */}
+        {(tool === 'panel' || tool === 'junction' || tool === 'outlet' || tool === 'switch' || tool === 'low_voltage') && (
+          <aside className="furniture-drawer">
+            <div className="drawer-header">
+              <span>Электрика и слаботочка</span>
+            </div>
+            <div className="drawer-scroll">
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                {[
+                  { id: 'panel' as ToolType, label: 'Электрощиток (ЩР)', desc: 'Ввод и автоматы', icon: <Zap size={15} color="#ef4444" /> },
+                  { id: 'junction' as ToolType, label: 'Распаечная коробка', desc: 'Узел разводки (РК)', icon: <CircleDot size={15} color="#f59e0b" /> },
+                  { id: 'outlet' as ToolType, label: 'Розетка 220V', desc: 'Силовая точка', icon: <Plug size={15} color="#ef4444" /> },
+                  { id: 'switch' as ToolType, label: 'Выключатель', desc: 'Линия освещения', icon: <ToggleLeft size={15} color="#eab308" /> },
+                  { id: 'low_voltage' as ToolType, label: 'Слаботочка (RJ-45)', desc: 'Интернет / ТВ / Домофон', icon: <Wifi size={15} color="#a855f7" /> },
+                ].map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    className={`furn-card ${tool === item.id ? 'active' : ''}`}
+                    style={{ flexDirection: 'row', alignItems: 'center', gap: 8, padding: '8px 9px' }}
+                    onClick={() => setTool(item.id)}
+                  >
+                    {item.icon}
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
+                      <span className="furn-card-name">{item.label}</span>
+                      <span className="furn-card-size">{item.desc}</span>
+                    </div>
+                  </button>
+                ))}
+              </div>
+
+              <div className="dock-divider" style={{ width: '100%', margin: '6px 0' }} />
+
+              <button
+                type="button"
+                className="btn btn-accent"
+                style={{ width: '100%', justifyContent: 'center' }}
+                onClick={() => {
+                  updatePlan((prev) => {
+                    let nodes = prev.electricalNodes || [];
+                    if (!nodes.some((n) => n.kind === 'panel')) {
+                      nodes = [
+                        { id: uid('el'), kind: 'panel', label: 'ЩР 1', x: 300, y: 300, elevationMm: 1500 },
+                        ...nodes,
+                      ];
+                    }
+                    const routes = autoRouteElectrical(nodes, prev.furniture);
+                    return { ...prev, electricalNodes: nodes, electricalRoutes: routes };
+                  });
+                  notify('Проводка автоматически проложена от щитка через распаечные коробки');
+                }}
+              >
+                <Zap size={13} /> Авто-проводка
+              </button>
+            </div>
+          </aside>
+        )}
 
         {/* Furniture Catalog Drawer */}
         {tool === 'furniture' && (

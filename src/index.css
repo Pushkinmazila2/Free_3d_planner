@@ -50,38 +50,40 @@ select {
 
 /* Top Header */
 .topbar {
-  height: 48px;
+  min-height: 42px;
   background: var(--bg-panel);
   border-bottom: 1px solid var(--border-subtle);
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  padding: 0 12px;
-  gap: 10px;
+  padding: 4px 10px;
+  gap: 6px;
   flex-shrink: 0;
   z-index: 20;
 }
 
 .topbar-group {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
 }
 
 .brand {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 7px;
   font-weight: 700;
-  font-size: 14px;
+  font-size: 13px;
   letter-spacing: -0.01em;
-  padding-right: 10px;
+  padding-right: 8px;
   border-right: 1px solid var(--border-subtle);
 }
 
 .brand-badge {
-  width: 26px;
-  height: 26px;
+  width: 24px;
+  height: 24px;
   border-radius: 6px;
   background: linear-gradient(135deg, #0ea5e9, #2563eb);
   display: flex;
@@ -89,17 +91,17 @@ select {
   justify-content: center;
   color: white;
   font-weight: 800;
-  font-size: 12px;
+  font-size: 11px;
 }
 
 .project-name-input {
   background: transparent;
   border: 1px solid transparent;
   border-radius: 5px;
-  padding: 4px 8px;
-  font-size: 13px;
+  padding: 3px 6px;
+  font-size: 12px;
   font-weight: 500;
-  width: 190px;
+  width: 135px;
   color: var(--text-primary);
 }
 .project-name-input:hover,
@@ -112,14 +114,14 @@ select {
 .btn {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  height: 30px;
-  padding: 0 10px;
-  border-radius: 6px;
+  gap: 4px;
+  height: 27px;
+  padding: 0 8px;
+  border-radius: 5px;
   border: 1px solid var(--border-strong);
   background: var(--bg-panel-elevated);
   color: var(--text-primary);
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 500;
   cursor: pointer;
   transition: background 0.12s, border-color 0.12s;
@@ -250,29 +252,29 @@ select {
 
 /* Left Tool Dock */
 .tool-dock {
-  width: 66px;
+  width: 58px;
   background: var(--bg-panel);
   border-right: 1px solid var(--border-subtle);
   display: flex;
   flex-direction: column;
   align-items: center;
-  padding: 8px 4px;
-  gap: 4px;
+  padding: 6px 3px;
+  gap: 3px;
   overflow-y: auto;
   flex-shrink: 0;
 }
 
 .tool-btn {
-  width: 56px;
-  padding: 7px 2px;
-  border-radius: 7px;
+  width: 50px;
+  padding: 5px 2px;
+  border-radius: 6px;
   border: 1px solid transparent;
   background: transparent;
   color: var(--text-secondary);
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 4px;
+  gap: 3px;
   cursor: pointer;
   transition: all 0.12s;
 }
@@ -365,7 +367,7 @@ select {
 
 /* Furniture Drawer */
 .furniture-drawer {
-  width: 230px;
+  width: 210px;
   background: var(--bg-panel);
   border-right: 1px solid var(--border-subtle);
   display: flex;
@@ -435,7 +437,7 @@ select {
 
 /* Right Inspector */
 .inspector {
-  width: 280px;
+  width: 252px;
   background: var(--bg-panel);
   border-left: 1px solid var(--border-subtle);
   display: flex;
@@ -633,4 +635,33 @@ select {
 .modal-title {
   font-size: 15px;
   font-weight: 700;
+}
+
+/* Responsive scaling for 1080p / 125-150% DPI & compact screens */
+@media (max-width: 1560px) {
+  .brand span {
+    display: none;
+  }
+  .project-name-input {
+    width: 115px;
+  }
+  .inspector {
+    width: 232px;
+  }
+  .furniture-drawer {
+    width: 196px;
+  }
+}
+
+@media (max-height: 860px) {
+  .tool-btn {
+    padding: 4px 2px;
+  }
+  .inspector-section {
+    padding: 8px 10px;
+    gap: 6px;
+  }
+  .statusbar {
+    height: 24px;
+  }
 }
