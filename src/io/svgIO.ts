@@ -1,7 +1,7 @@
 import { DEFAULT_EXPORT_OPTIONS, DetectedRoom, ExportOptions, FloorPlanState, Point, TextLabel, Wall } from '../types/cad';
-import { collectAutoDimensionRays, formatArea, formatLength, getOpeningWorldGeometry, uid, wallLength } from '../utils/geometry';
+import { collectAutoDimensionRays, computeExteriorGostDimensions, formatArea, formatLength, getOpeningWorldGeometry, uid, wallLength } from '../utils/geometry';
 
-function computeBounds(plan: FloorPlanState) {
+function computeBounds(plan: FloorPlanState, margin = 800) {
   let minX = Infinity;
   let minY = Infinity;
   let maxX = -Infinity;
@@ -29,7 +29,6 @@ function computeBounds(plan: FloorPlanState) {
   if (!Number.isFinite(minX)) {
     return { minX: 0, minY: 0, width: 10000, height: 8000 };
   }
-  const margin = 800;
   return {
     minX: minX - margin,
     minY: minY - margin,
@@ -51,7 +50,8 @@ export function exportToSvg(
   options: ExportOptions = DEFAULT_EXPORT_OPTIONS,
   rooms: DetectedRoom[] = []
 ): string {
-  const b = computeBounds(plan);
+  const outside = options.dimensionsOutsidePlan ?? true;
+  const b = computeBounds(plan, outside ? 1600 : 800);
   const lines: string[] = [];
   lines.push(`<?xml version="1.0" encoding="UTF-8"?>`);
   lines.push(
@@ -127,10 +127,44 @@ export function exportToSvg(
     lines.push(`  </g>`);
   }
 
-  // Dimensions (manual + auto)
-  const autoRays = collectAutoDimensionRays(plan.walls, plan.openings, plan.furniture, options);
-  if (options.showManualDimensions || autoRays.length > 0) {
-    lines.push(`  <g id="dimensions" stroke="#0284c7" fill="#0284c7" font-family="sans-serif" font-size="160">`);
+  // Dimensions (manual + exterior GOST + auto)
+  const extDims = outside
+    ? computeExteriorGostDimensions(plan.walls, plan.openings, {
+        includeWalls: options.showWallLengths,
+        includeOpeningChains: options.showOpeningDistances,
+      })
+    : [];
+  const autoRays = collectAutoDimensionRays(plan.walls, plan.openings, plan.furniture, {
+    ...options,
+    showWallLengths: outside ? false : options.showWallLengths,
+    showOpeningDistances: outside ? false : options.showOpeningDistances,
+  });
+  if (options.showManualDimensions || autoRays.length > 0 || extDims.length > 0) {
+    lines.push(`  <g id="dimensions" stroke="#0f172a" fill="#0f172a" font-family="sans-serif" font-size="160">`);
+    for (const d of extDims) {
+      lines.push(`    <line x1="${d.ext1Start.x.toFixed(1)}" y1="${d.ext1Start.y.toFixed(1)}" x2="${d.ext1End.x.toFixed(1)}" y2="${d.ext1End.y.toFixed(1)}" stroke="#64748b" stroke-width="10"/>`);
+      lines.push(`    <line x1="${d.ext2Start.x.toFixed(1)}" y1="${d.ext2Start.y.toFixed(1)}" x2="${d.ext2End.x.toFixed(1)}" y2="${d.ext2End.y.toFixed(1)}" stroke="#64748b" stroke-width="10"/>`);
+      lines.push(`    <line x1="${d.p1.x.toFixed(1)}" y1="${d.p1.y.toFixed(1)}" x2="${d.p2.x.toFixed(1)}" y2="${d.p2.y.toFixed(1)}" stroke="#0f172a" stroke-width="16"/>`);
+      const dx = d.p2.x - d.p1.x;
+      const dy = d.p2.y - d.p1.y;
+      const segLen = Math.hypot(dx, dy);
+      if (segLen > 1) {
+        const ux = dx / segLen;
+        const uy = dy / segLen;
+        const txVec = (ux - uy) * 45;
+        const tyVec = (ux + uy) * 45;
+        lines.push(`    <line x1="${(d.p1.x - txVec).toFixed(1)}" y1="${(d.p1.y - tyVec).toFixed(1)}" x2="${(d.p1.x + txVec).toFixed(1)}" y2="${(d.p1.y + tyVec).toFixed(1)}" stroke="#0f172a" stroke-width="24"/>`);
+        lines.push(`    <line x1="${(d.p2.x - txVec).toFixed(1)}" y1="${(d.p2.y - tyVec).toFixed(1)}" x2="${(d.p2.x + txVec).toFixed(1)}" y2="${(d.p2.y + tyVec).toFixed(1)}" stroke="#0f172a" stroke-width="24"/>`);
+      }
+      let angleDeg = (Math.atan2(dy, dx) * 180) / Math.PI;
+      if (angleDeg > 90 || angleDeg <= -90) angleDeg += 180;
+      const mx = (d.p1.x + d.p2.x) / 2;
+      const my = (d.p1.y + d.p2.y) / 2;
+      const label = options.gostMode ? String(d.distanceMm) : formatLength(d.distanceMm, plan.units);
+      lines.push(
+        `    <text x="${mx.toFixed(1)}" y="${my.toFixed(1)}" transform="rotate(${angleDeg.toFixed(1)} ${mx.toFixed(1)} ${my.toFixed(1)}) translate(0 -55)" text-anchor="middle" stroke="none" font-size="${d.kind === 'wall' ? 155 : 135}">${escapeXml(label)}</text>`
+      );
+    }
     if (options.showManualDimensions) {
       for (const d of plan.dimensions) {
         const len = wallLength(d);

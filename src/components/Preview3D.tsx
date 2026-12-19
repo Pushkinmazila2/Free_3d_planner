@@ -196,7 +196,8 @@ export const Preview3D: React.FC<Preview3DProps> = ({ plan, rooms }) => {
           const doorW = item.end - item.start;
           const doorGeo = new THREE.BoxGeometry(doorW, opTopM, 0.045);
           const door = new THREE.Mesh(doorGeo, doorMat);
-          door.position.set(item.start + doorW * 0.15, opTopM / 2, (doorW / 2) * item.op.swingDir);
+          const hingeX = item.op.flipHinge ? item.end - 0.0225 : item.start + 0.0225;
+          door.position.set(hingeX, opTopM / 2, (doorW / 2) * item.op.swingDir);
           door.rotation.y = Math.PI / 2;
           door.castShadow = true;
           wallGroup.add(door);
@@ -209,6 +210,62 @@ export const Preview3D: React.FC<Preview3DProps> = ({ plan, rooms }) => {
       }
 
       group.add(wallGroup);
+    }
+
+    // Fill wall corner junctions so no 1/4-square notch appears at wall intersections
+    interface CornerEp {
+      x: number;
+      z: number;
+      ux: number;
+      uz: number;
+      angle: number;
+      thickM: number;
+      heightM: number;
+    }
+    const endpoints: CornerEp[] = [];
+    for (const w of plan.walls) {
+      const lenMm = wallLength(w);
+      if (lenMm < 10) continue;
+      const ux = (w.x2 - w.x1) / lenMm;
+      const uz = (w.y2 - w.y1) / lenMm;
+      const angle = Math.atan2(w.y2 - w.y1, w.x2 - w.x1);
+      const thickM = w.thickness / 1000;
+      const heightM = w.height / 1000;
+      endpoints.push({ x: w.x1 / 1000, z: w.y1 / 1000, ux, uz, angle, thickM, heightM });
+      endpoints.push({ x: w.x2 / 1000, z: w.y2 / 1000, ux: -ux, uz: -uz, angle, thickM, heightM });
+    }
+    const visited = new Array(endpoints.length).fill(false);
+    for (let i = 0; i < endpoints.length; i++) {
+      if (visited[i]) continue;
+      visited[i] = true;
+      const cluster = [endpoints[i]];
+      for (let j = i + 1; j < endpoints.length; j++) {
+        if (visited[j]) continue;
+        if (Math.hypot(endpoints[j].x - endpoints[i].x, endpoints[j].z - endpoints[i].z) <= 0.03) {
+          visited[j] = true;
+          cluster.push(endpoints[j]);
+        }
+      }
+      if (cluster.length < 2) continue;
+      const cx = cluster.reduce((s, c) => s + c.x, 0) / cluster.length;
+      const cz = cluster.reduce((s, c) => s + c.z, 0) / cluster.length;
+      const maxThick = Math.max(...cluster.map((c) => c.thickM));
+      const maxHeight = Math.max(...cluster.map((c) => c.heightM));
+      const isRightAngle =
+        cluster.length === 2 &&
+        Math.abs(cluster[0].ux * cluster[1].ux + cluster[0].uz * cluster[1].uz) < 0.15;
+
+      const capGeo = isRightAngle
+        ? new THREE.BoxGeometry(maxThick, maxHeight, maxThick)
+        : new THREE.CylinderGeometry(maxThick / 2, maxThick / 2, maxHeight, 20);
+      const cap = new THREE.Mesh(capGeo, wallMat);
+      cap.position.set(cx, maxHeight / 2, cz);
+      if (isRightAngle) {
+        cap.rotation.y = -cluster[0].angle;
+      }
+      cap.castShadow = true;
+      cap.receiveShadow = true;
+      group.add(cap);
     }
 
     // Furniture

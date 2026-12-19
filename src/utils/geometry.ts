@@ -76,9 +76,29 @@ export function snapPoint(
     endpointRadiusMm: number;
     orthoAnchor?: Point | null;
     orthoEnabled?: boolean;
+    strictAngleLock?: boolean;
   }
 ): SnapResult {
   const guides: Array<{ from: Point; to: Point }> = [];
+
+  // 0. Strict 45° / 90° angle lock relative to anchor (e.g. Ctrl held while drawing wall)
+  if (options.strictAngleLock && options.orthoAnchor) {
+    const dx = raw.x - options.orthoAnchor.x;
+    const dy = raw.y - options.orthoAnchor.y;
+    let len = Math.hypot(dx, dy);
+    if (len < 1) {
+      return { point: { ...options.orthoAnchor }, snappedTo: 'ortho', guides };
+    }
+    if (options.snapGrid && options.gridSizeMm > 0) {
+      len = Math.round(len / options.gridSizeMm) * options.gridSizeMm;
+    }
+    const snappedAngle = Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) * (Math.PI / 4);
+    const point = {
+      x: Math.round(options.orthoAnchor.x + Math.cos(snappedAngle) * len),
+      y: Math.round(options.orthoAnchor.y + Math.sin(snappedAngle) * len),
+    };
+    return { point, snappedTo: 'ortho', guides };
+  }
 
   // 1. Endpoint snap has highest priority
   if (options.snapEndpoints) {
@@ -519,8 +539,8 @@ function raySegmentHit(
 export function computeNearestClearances(
   box: { minX: number; minY: number; maxX: number; maxY: number },
   walls: Wall[],
-  furniture: FurnitureItem[],
-  ignoreFurnitureId?: string
+  _furniture: FurnitureItem[] = [],
+  _ignoreFurnitureId?: string
 ): ClearanceRay[] {
   const cx = (box.minX + box.maxX) / 2;
   const cy = (box.minY + box.maxY) / 2;
@@ -535,14 +555,6 @@ export function computeNearestClearances(
     segments.push([{ x: w.x1 - nx, y: w.y1 - ny }, { x: w.x2 - nx, y: w.y2 - ny }]);
     segments.push([{ x: w.x1 + nx, y: w.y1 + ny }, { x: w.x1 - nx, y: w.y1 - ny }]);
     segments.push([{ x: w.x2 + nx, y: w.y2 + ny }, { x: w.x2 - nx, y: w.y2 - ny }]);
-  }
-  for (const f of furniture) {
-    if (f.id === ignoreFurnitureId) continue;
-    const b = getFurnitureAabb(f);
-    segments.push([{ x: b.minX, y: b.minY }, { x: b.maxX, y: b.minY }]);
-    segments.push([{ x: b.maxX, y: b.minY }, { x: b.maxX, y: b.maxY }]);
-    segments.push([{ x: b.maxX, y: b.maxY }, { x: b.minX, y: b.maxY }]);
-    segments.push([{ x: b.minX, y: b.maxY }, { x: b.minX, y: b.minY }]);
   }
 
   const dirs: Array<{ origin: Point; dx: number; dy: number }> = [
@@ -569,6 +581,44 @@ export function computeNearestClearances(
       });
     }
   }
+
+  // Also check shortest perpendicular distance to any angled wall face
+  let closestDist = Infinity;
+  let closestRay: ClearanceRay | null = null;
+  for (const [a, b] of segments) {
+    const proj = projectPointOnSegment({ x: cx, y: cy }, a, b);
+    if (proj.distance > 1 && proj.distance < closestDist) {
+      // Measure from box edge along direction to wall point
+      const dx = proj.point.x - cx;
+      const dy = proj.point.y - cy;
+      const len = Math.hypot(dx, dy);
+      if (len < 1) continue;
+      const ux = dx / len;
+      const uy = dy / len;
+      const hw = (box.maxX - box.minX) / 2;
+      const hh = (box.maxY - box.minY) / 2;
+      const edgeT = Math.min(
+        Math.abs(ux) > 1e-4 ? hw / Math.abs(ux) : Infinity,
+        Math.abs(uy) > 1e-4 ? hh / Math.abs(uy) : Infinity
+      );
+      const clearDist = Math.max(0, len - edgeT);
+      if (clearDist > 1 && clearDist < 15000 && clearDist < closestDist) {
+        closestDist = clearDist;
+        closestRay = {
+          from: { x: cx + ux * edgeT, y: cy + uy * edgeT },
+          to: proj.point,
+          distanceMm: Math.round(clearDist),
+        };
+      }
+    }
+  }
+  if (
+    closestRay &&
+    !rays.some((r) => Math.abs(r.distanceMm - closestRay!.distanceMm) < 25)
+  ) {
+    rays.push(closestRay);
+  }
+
   return rays;
 }
 
@@ -748,4 +798,239 @@ export function recomputeOpeningsForUpdatedWalls(
     const clampedT = Math.max(marginT, Math.min(1 - marginT, proj.t));
     return { ...op, offset: clampedT };
   });
+}
+
+export interface ExteriorGostDimension {
+  p1: Point;
+  p2: Point;
+  ext1Start: Point;
+  ext1End: Point;
+  ext2Start: Point;
+  ext2End: Point;
+  distanceMm: number;
+  angleRad: number;
+  isOrtho: boolean;
+  kind: 'wall' | 'opening_chain';
+}
+
+/**
+ * Compute GOST 21.501 exterior dimension lines placed completely outside the floor plan bounds.
+ * Staggers parallel walls into clean tiers with extension lines.
+ */
+export function computeExteriorGostDimensions(
+  walls: Wall[],
+  openings: Opening[] = [],
+  opts: { includeWalls?: boolean; includeOpeningChains?: boolean } = {}
+): ExteriorGostDimension[] {
+  const includeWalls = opts.includeWalls ?? true;
+  const includeOpeningChains = opts.includeOpeningChains ?? false;
+  if ((!includeWalls && !includeOpeningChains) || walls.length === 0) return [];
+
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (const w of walls) {
+    const pad = w.thickness / 2;
+    minX = Math.min(minX, w.x1 - pad, w.x2 - pad);
+    minY = Math.min(minY, w.y1 - pad, w.y2 - pad);
+    maxX = Math.max(maxX, w.x1 + pad, w.x2 + pad);
+    maxY = Math.max(maxY, w.y1 + pad, w.y2 + pad);
+  }
+  if (!Number.isFinite(minX)) return [];
+  const centerX = (minX + maxX) / 2;
+  const centerY = (minY + maxY) / 2;
+
+  const segments = getSplitWallSegments(walls).filter((w) => wallLength(w) >= 100);
+  const result: ExteriorGostDimension[] = [];
+  const overhang = 110;
+  const baseGap = 460;
+  const tierStep = 360;
+
+  // Group horizontal & vertical walls by side (top, bottom, left, right)
+  type SideKey = 'top' | 'bottom' | 'left' | 'right';
+  const buckets: Record<SideKey, Array<{ w: Wall; pos: number }>> = {
+    top: [],
+    bottom: [],
+    left: [],
+    right: [],
+  };
+  const angledWalls: Wall[] = [];
+
+  for (const w of segments) {
+    const dx = w.x2 - w.x1;
+    const dy = w.y2 - w.y1;
+    const len = Math.hypot(dx, dy);
+    const deg = ((Math.atan2(dy, dx) * 180) / Math.PI + 360) % 360;
+    const mod90 = deg % 90;
+    const isOrtho = mod90 < 1.5 || Math.abs(mod90 - 90) < 1.5;
+    if (!isOrtho) {
+      angledWalls.push(w);
+      continue;
+    }
+    const mx = (w.x1 + w.x2) / 2;
+    const my = (w.y1 + w.y2) / 2;
+    if (Math.abs(dx) >= Math.abs(dy)) {
+      if (my <= centerY) buckets.top.push({ w, pos: my });
+      else buckets.bottom.push({ w, pos: my });
+    } else {
+      if (mx <= centerX) buckets.left.push({ w, pos: mx });
+      else buckets.right.push({ w, pos: mx });
+    }
+    void len;
+  }
+
+  // Sort outermost first so outer perimeter walls sit closest to the plan, inner walls further out
+  buckets.top.sort((a, b) => a.pos - b.pos);
+  buckets.bottom.sort((a, b) => b.pos - a.pos);
+  buckets.left.sort((a, b) => a.pos - b.pos);
+  buckets.right.sort((a, b) => b.pos - a.pos);
+
+  const emitSpan = (
+    a: Point,
+    b: Point,
+    dimCoord: number,
+    axis: 'h' | 'v',
+    dirSign: -1 | 1,
+    kind: 'wall' | 'opening_chain'
+  ) => {
+    const d = axis === 'h' ? Math.abs(b.x - a.x) : Math.abs(b.y - a.y);
+    if (d < 40) return;
+    if (axis === 'h') {
+      const x1 = Math.min(a.x, b.x);
+      const x2 = Math.max(a.x, b.x);
+      const p1 = { x: x1, y: dimCoord };
+      const p2 = { x: x2, y: dimCoord };
+      const aPt = a.x <= b.x ? a : b;
+      const bPt = a.x <= b.x ? b : a;
+      result.push({
+        p1,
+        p2,
+        ext1Start: aPt,
+        ext1End: { x: x1, y: dimCoord + dirSign * overhang },
+        ext2Start: bPt,
+        ext2End: { x: x2, y: dimCoord + dirSign * overhang },
+        distanceMm: Math.round(d),
+        angleRad: 0,
+        isOrtho: true,
+        kind,
+      });
+    } else {
+      const y1 = Math.min(a.y, b.y);
+      const y2 = Math.max(a.y, b.y);
+      const p1 = { x: dimCoord, y: y1 };
+      const p2 = { x: dimCoord, y: y2 };
+      const aPt = a.y <= b.y ? a : b;
+      const bPt = a.y <= b.y ? b : a;
+      result.push({
+        p1,
+        p2,
+        ext1Start: aPt,
+        ext1End: { x: dimCoord + dirSign * overhang, y: y1 },
+        ext2Start: bPt,
+        ext2End: { x: dimCoord + dirSign * overhang, y: y2 },
+        distanceMm: Math.round(d),
+        angleRad: -Math.PI / 2,
+        isOrtho: true,
+        kind,
+      });
+    }
+  };
+
+  const processBucket = (side: SideKey) => {
+    const list = buckets[side];
+    if (list.length === 0) return;
+    const axis: 'h' | 'v' = side === 'top' || side === 'bottom' ? 'h' : 'v';
+    const dirSign: -1 | 1 = side === 'top' || side === 'left' ? -1 : 1;
+    const baseEdge =
+      side === 'top' ? minY : side === 'bottom' ? maxY : side === 'left' ? minX : maxX;
+
+    // Assign tiers by distinct wall coordinate (collinear walls share the same tier!)
+    const coordTiers: number[] = [];
+    for (const item of list) {
+      let tierIdx = coordTiers.findIndex((c) => Math.abs(c - item.pos) < 80);
+      if (tierIdx === -1) {
+        tierIdx = coordTiers.length;
+        coordTiers.push(item.pos);
+      }
+      const w = item.w;
+      const tierOffset = baseGap + tierIdx * tierStep;
+      const dimCoord = baseEdge + dirSign * tierOffset;
+
+      if (includeWalls) {
+        emitSpan({ x: w.x1, y: w.y1 }, { x: w.x2, y: w.y2 }, dimCoord, axis, dirSign, 'wall');
+      }
+
+      if (includeOpeningChains) {
+        // Find openings on the parent wall that fall within this segment
+        const segLen = wallLength(w);
+        const ux = (w.x2 - w.x1) / segLen;
+        const uy = (w.y2 - w.y1) / segLen;
+        const wallOps = openings.filter((o) => {
+          const pw = walls.find((x) => x.id === o.wallId);
+          if (!pw) return false;
+          const g = getOpeningWorldGeometry(o, pw);
+          const proj = projectPointOnSegment({ x: g.cx, y: g.cy }, { x: w.x1, y: w.y1 }, { x: w.x2, y: w.y2 });
+          return proj.distance < 30 && proj.t > 0.01 && proj.t < 0.99;
+        });
+        if (wallOps.length > 0) {
+          const cuts: number[] = [0];
+          for (const o of wallOps) {
+            const pw = walls.find((x) => x.id === o.wallId)!;
+            const g = getOpeningWorldGeometry(o, pw);
+            const t1 = ((g.p1.x - w.x1) * ux + (g.p1.y - w.y1) * uy);
+            const t2 = ((g.p2.x - w.x1) * ux + (g.p2.y - w.y1) * uy);
+            cuts.push(Math.max(0, Math.min(segLen, Math.min(t1, t2))));
+            cuts.push(Math.max(0, Math.min(segLen, Math.max(t1, t2))));
+          }
+          cuts.push(segLen);
+          cuts.sort((a, b) => a - b);
+          const chainCoord = baseEdge + dirSign * (tierOffset - 230);
+          for (let k = 0; k < cuts.length - 1; k++) {
+            const aPt = { x: w.x1 + ux * cuts[k], y: w.y1 + uy * cuts[k] };
+            const bPt = { x: w.x1 + ux * cuts[k + 1], y: w.y1 + uy * cuts[k + 1] };
+            emitSpan(aPt, bPt, chainCoord, axis, dirSign, 'opening_chain');
+          }
+        }
+      }
+    }
+  };
+
+  processBucket('top');
+  processBucket('bottom');
+  processBucket('left');
+  processBucket('right');
+
+  // Non-orthogonal (angled) walls: project outward normal beyond bounding box
+  if (includeWalls) {
+    for (const w of angledWalls) {
+      const len = wallLength(w);
+      const angleRad = Math.atan2(w.y2 - w.y1, w.x2 - w.x1);
+      let nx = -(w.y2 - w.y1) / len;
+      let ny = (w.x2 - w.x1) / len;
+      const mx = (w.x1 + w.x2) / 2;
+      const my = (w.y1 + w.y2) / 2;
+      if (nx * (mx - centerX) + ny * (my - centerY) < 0) {
+        nx = -nx;
+        ny = -ny;
+      }
+      // Compute distance along (nx, ny) to clear the plan bounding box + baseGap
+      const txBox = nx > 1e-4 ? (maxX - mx) / nx : nx < -1e-4 ? (minX - mx) / nx : 0;
+      const tyBox = ny > 1e-4 ? (maxY - my) / ny : ny < -1e-4 ? (minY - my) / ny : 0;
+      const outDist = Math.max(w.thickness / 2 + baseGap, Math.min(Math.max(txBox, 0), Math.max(tyBox, 0)) + baseGap);
+      const p1 = { x: w.x1 + nx * outDist, y: w.y1 + ny * outDist };
+      const p2 = { x: w.x2 + nx * outDist, y: w.y2 + ny * outDist };
+      result.push({
+        p1,
+        p2,
+        ext1Start: { x: w.x1, y: w.y1 },
+        ext1End: { x: p1.x + nx * overhang, y: p1.y + ny * overhang },
+        ext2Start: { x: w.x2, y: w.y2 },
+        ext2End: { x: p2.x + nx * overhang, y: p2.y + ny * overhang },
+        distanceMm: Math.round(len),
+        angleRad,
+        isOrtho: false,
+        kind: 'wall',
+      });
+    }
+  }
+
+  return result;
 }

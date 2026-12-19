@@ -26,7 +26,8 @@ export async function exportToPng(
     minX = 0; minY = 0; maxX = 10000; maxY = 8000;
   }
 
-  const margin = 900;
+  const outside = options.dimensionsOutsidePlan ?? true;
+  const margin = outside ? 1500 : 900;
   const worldW = maxX - minX + margin * 2;
   const worldH = maxY - minY + margin * 2;
   const targetWidth = 2400;
@@ -47,7 +48,11 @@ export async function exportToPng(
     labels: options.showLabels ? plan.labels : [],
     dimensions: options.showManualDimensions ? plan.dimensions : [],
   };
-  const autoRays = collectAutoDimensionRays(plan.walls, plan.openings, plan.furniture, options);
+  const autoRays = collectAutoDimensionRays(plan.walls, plan.openings, plan.furniture, {
+    ...options,
+    showWallLengths: false,
+    showOpeningDistances: outside ? false : options.showOpeningDistances,
+  });
 
   renderFloorPlan2D({
     ctx,
@@ -73,6 +78,8 @@ export async function exportToPng(
     clearanceRays: autoRays,
     theme: options.gostMode ? 'light' : theme,
     gostMode: options.gostMode,
+    showWallLengths: options.showWallLengths,
+    dimensionsOutsidePlan: outside,
   });
 
   // Title stamp at bottom-left

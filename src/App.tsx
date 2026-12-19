@@ -3143,6 +3143,15 @@ export function App() {
               />
             </label>
 
+            <label className="layer-toggle" style={{ padding: '5px 8px', background: 'var(--bg-app)', borderRadius: 6, border: '1px solid var(--border-strong)' }}>
+              <span style={{ fontWeight: 600 }}>Вынести все размеры за пределы плана (по ГОСТ)</span>
+              <input
+                type="checkbox"
+                checked={exportOptions.dimensionsOutsidePlan ?? true}
+                onChange={(e) => setExportOptions((prev) => ({ ...prev, dimensionsOutsidePlan: e.target.checked }))}
+              />
+            </label>
+
             <div style={{ fontSize: 11, fontWeight: 700, textTransform: 'uppercase', color: 'var(--text-secondary)', marginTop: 4 }}>
               Элементы чертежа (снимите галку, чтобы скрыть)
             </div>

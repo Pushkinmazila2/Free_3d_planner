@@ -2,7 +2,7 @@ import { jsPDF } from 'jspdf';
 import * as pdfjsLib from 'pdfjs-dist';
 import pdfjsWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { DEFAULT_EXPORT_OPTIONS, DetectedRoom, ExportOptions, FloorPlanState, UnderlayImage } from '../types/cad';
-import { collectAutoDimensionRays, formatArea, formatLength, getOpeningWorldGeometry, wallLength } from '../utils/geometry';
+import { collectAutoDimensionRays, computeExteriorGostDimensions, formatArea, formatLength, getOpeningWorldGeometry, wallLength } from '../utils/geometry';
 import { drawPdfText } from './pdfUnicodeText';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfjsWorkerUrl;
@@ -39,11 +39,13 @@ export function exportToPdf(
     minX = 0; minY = 0; maxX = 10000; maxY = 8000;
   }
 
-  const worldW = Math.max(1000, maxX - minX + 1200);
-  const worldH = Math.max(1000, maxY - minY + 1200);
+  const outside = options.dimensionsOutsidePlan ?? true;
+  const worldPad = outside ? 1500 : 600;
+  const worldW = Math.max(1000, maxX - minX + worldPad * 2);
+  const worldH = Math.max(1000, maxY - minY + worldPad * 2);
   const scale = Math.min(drawW / worldW, drawH / worldH);
-  const offsetX = margin + (drawW - worldW * scale) / 2 - (minX - 600) * scale;
-  const offsetY = margin + (drawH - worldH * scale) / 2 - (minY - 600) * scale;
+  const offsetX = margin + (drawW - worldW * scale) / 2 - (minX - worldPad) * scale;
+  const offsetY = margin + (drawH - worldH * scale) / 2 - (minY - worldPad) * scale;
 
   const tx = (x: number) => offsetX + x * scale;
   const ty = (y: number) => offsetY + y * scale;
@@ -139,7 +141,57 @@ export function exportToPdf(
     }
   }
 
-  const autoRays = collectAutoDimensionRays(plan.walls, plan.openings, plan.furniture, options);
+  // Exterior GOST dimensions (walls + opening chains)
+  if (outside) {
+    const extDims = computeExteriorGostDimensions(plan.walls, plan.openings, {
+      includeWalls: options.showWallLengths,
+      includeOpeningChains: options.showOpeningDistances,
+    });
+    for (const d of extDims) {
+      doc.setDrawColor(100, 116, 139);
+      doc.setLineWidth(0.15);
+      doc.line(tx(d.ext1Start.x), ty(d.ext1Start.y), tx(d.ext1End.x), ty(d.ext1End.y));
+      doc.line(tx(d.ext2Start.x), ty(d.ext2Start.y), tx(d.ext2End.x), ty(d.ext2End.y));
+
+      doc.setDrawColor(15, 23, 42);
+      doc.setLineWidth(0.25);
+      const x1 = tx(d.p1.x);
+      const y1 = ty(d.p1.y);
+      const x2 = tx(d.p2.x);
+      const y2 = ty(d.p2.y);
+      doc.line(x1, y1, x2, y2);
+
+      // GOST 45° tick marks
+      const dx = x2 - x1;
+      const dy = y2 - y1;
+      const segLen = Math.hypot(dx, dy);
+      if (segLen > 0.5) {
+        const ux = dx / segLen;
+        const uy = dy / segLen;
+        const txVec = (ux - uy) * 1.1;
+        const tyVec = (ux + uy) * 1.1;
+        doc.setLineWidth(0.35);
+        doc.line(x1 - txVec, y1 - tyVec, x1 + txVec, y1 + tyVec);
+        doc.line(x2 - txVec, y2 - tyVec, x2 + txVec, y2 + tyVec);
+      }
+
+      const label = options.gostMode ? String(d.distanceMm) : formatLength(d.distanceMm, plan.units);
+      const isVert = Math.abs(dy) > Math.abs(dx);
+      drawPdfText(
+        doc,
+        label,
+        (x1 + x2) / 2 - (isVert ? 2.5 : 0),
+        (y1 + y2) / 2 - (isVert ? 0 : 1.6),
+        { fontSize: d.kind === 'wall' ? 7.5 : 6.5, color: '#0f172a', align: isVert ? 'right' : 'center' }
+      );
+    }
+  }
+
+  const autoRays = collectAutoDimensionRays(plan.walls, plan.openings, plan.furniture, {
+    ...options,
+    showWallLengths: outside ? false : options.showWallLengths,
+    showOpeningDistances: outside ? false : options.showOpeningDistances,
+  });
   if (autoRays.length > 0) {
     doc.setDrawColor(217, 119, 6);
     doc.setLineWidth(0.2);

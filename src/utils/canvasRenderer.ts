@@ -9,11 +9,11 @@ import {
 } from '../types/cad';
 import {
   ClearanceRay,
+  computeExteriorGostDimensions,
   computeRelativeWallAngle,
   formatArea,
   formatLength,
   getOpeningWorldGeometry,
-  getSplitWallSegments,
   wallLength,
 } from './geometry';
 
@@ -34,6 +34,8 @@ export interface RenderOptions {
   autoClearanceRays?: ClearanceRay[];
   theme: 'blueprint' | 'light';
   gostMode?: boolean;
+  showWallLengths?: boolean;
+  dimensionsOutsidePlan?: boolean;
   underlayImgElement?: HTMLImageElement | null;
   draftWallStart?: Point | null;
   draftCursor?: Point | null;
@@ -331,6 +333,8 @@ export function renderFloorPlan2D(opts: RenderOptions) {
     autoClearanceRays,
     theme,
     gostMode,
+    showWallLengths,
+    dimensionsOutsidePlan = true,
     underlayImgElement,
     draftWallStart,
     draftCursor,
@@ -547,29 +551,75 @@ export function renderFloorPlan2D(opts: RenderOptions) {
     return { isOrtho, tag: isOrtho ? '' : ` • ∠${displayDeg.toFixed(1)}°` };
   };
 
-  // 5b. Automatic Wall Length & Non-Orthogonal Angle Labels (split at intersecting walls)
-  if (layers.dimensions) {
-    for (const w of getSplitWallSegments(plan.walls)) {
-      const len = wallLength(w);
-      if (len < 100) continue;
-      const angleRad = Math.atan2(w.y2 - w.y1, w.x2 - w.x1);
-      const { isOrtho, tag } = getNonOrthoAngleTag(angleRad);
-      const lenText = gostMode ? String(Math.round(len)) : formatLength(len, plan.units);
-      const label = `${lenText}${tag}`;
+  // 5b. Automatic Wall Length & Non-Orthogonal Angle Labels (placed OUTSIDE the plan)
+  const shouldDrawWallLengths = showWallLengths ?? layers.dimensions;
+  if (shouldDrawWallLengths || (dimensionsOutsidePlan && gostMode)) {
+    const extDims = computeExteriorGostDimensions(plan.walls, plan.openings, {
+      includeWalls: shouldDrawWallLengths,
+      includeOpeningChains: Boolean(dimensionsOutsidePlan && gostMode),
+    });
+    const tickLen = Math.max(50, 5 / zoom);
+    const dimColor = gostMode ? '#0f172a' : isDark ? '#94a3b8' : '#475569';
+    const extColor = gostMode ? 'rgba(15, 23, 42, 0.55)' : isDark ? 'rgba(148, 163, 184, 0.35)' : 'rgba(71, 85, 105, 0.45)';
 
-      const nx = -(w.y2 - w.y1) / len;
-      const ny = (w.x2 - w.x1) / len;
-      const off = w.thickness / 2 + 190;
-      const mx = (w.x1 + w.x2) / 2 + nx * off;
-      const my = (w.y1 + w.y2) / 2 + ny * off;
+    for (const d of extDims) {
+      const { isOrtho, tag } = getNonOrthoAngleTag(d.angleRad);
+      const lenText = gostMode ? String(d.distanceMm) : formatLength(d.distanceMm, plan.units);
+      const label = d.kind === 'wall' ? `${lenText}${tag}` : lenText;
+      const strokeCol = !isOrtho ? '#f59e0b' : dimColor;
+
+      // Extension lines (выносные линии)
+      ctx.strokeStyle = extColor;
+      ctx.lineWidth = Math.max(8, 0.8 / zoom);
+      ctx.beginPath();
+      ctx.moveTo(d.ext1Start.x, d.ext1Start.y);
+      ctx.lineTo(d.ext1End.x, d.ext1End.y);
+      ctx.moveTo(d.ext2Start.x, d.ext2Start.y);
+      ctx.lineTo(d.ext2End.x, d.ext2End.y);
+      ctx.stroke();
+
+      // Dimension line (размерная линия)
+      ctx.strokeStyle = strokeCol;
+      ctx.lineWidth = Math.max(12, 1.1 / zoom);
+      ctx.beginPath();
+      ctx.moveTo(d.p1.x, d.p1.y);
+      ctx.lineTo(d.p2.x, d.p2.y);
+      ctx.stroke();
+
+      // GOST 45° tick marks at endpoints
+      const dx = d.p2.x - d.p1.x;
+      const dy = d.p2.y - d.p1.y;
+      const segLen = Math.hypot(dx, dy);
+      if (segLen > 1) {
+        const ux = dx / segLen;
+        const uy = dy / segLen;
+        const txVec = (ux - uy) * tickLen * 0.7;
+        const tyVec = (ux + uy) * tickLen * 0.7;
+        ctx.lineWidth = Math.max(18, 1.6 / zoom);
+        ctx.beginPath();
+        ctx.moveTo(d.p1.x - txVec, d.p1.y - tyVec);
+        ctx.lineTo(d.p1.x + txVec, d.p1.y + tyVec);
+        ctx.moveTo(d.p2.x - txVec, d.p2.y - tyVec);
+        ctx.lineTo(d.p2.x + txVec, d.p2.y + tyVec);
+        ctx.stroke();
+      }
+
+      // Label centered above the dimension line
+      let angle = Math.atan2(dy, dx);
+      if (angle > Math.PI / 2 || angle <= -Math.PI / 2) angle += Math.PI;
+      const nx = -Math.sin(angle);
+      const ny = Math.cos(angle);
+      const textOffset = Math.max(85, 10 / zoom);
+      const mx = (d.p1.x + d.p2.x) / 2 - nx * textOffset;
+      const my = (d.p1.y + d.p2.y) / 2 - ny * textOffset;
 
       drawOrientedLabel(
         mx,
         my,
-        angleRad,
+        d.angleRad,
         label,
-        !isOrtho ? '#f59e0b' : gostMode ? '#0f172a' : isDark ? '#cbd5e1' : '#334155',
-        11.5
+        !isOrtho ? '#f59e0b' : gostMode ? '#0f172a' : isDark ? '#e2e8f0' : '#1e293b',
+        d.kind === 'wall' ? 11.5 : 10
       );
     }
   }

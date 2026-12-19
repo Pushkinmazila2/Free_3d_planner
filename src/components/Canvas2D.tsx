@@ -403,6 +403,7 @@ export const Canvas2D: React.FC<Canvas2DProps> = ({
       endpointRadiusMm: Math.max(180, 14 / zoom),
       orthoAnchor: draftWallStart || rectStart || dimStart || (draftLedPoints.length > 0 ? draftLedPoints[draftLedPoints.length - 1] : null),
       orthoEnabled,
+      strictAngleLock: e.ctrlKey && tool === 'wall' && Boolean(draftWallStart),
     });
     const pt = snapped.point;
 
@@ -815,6 +816,7 @@ export const Canvas2D: React.FC<Canvas2DProps> = ({
       endpointRadiusMm: Math.max(180, 14 / zoom),
       orthoAnchor: draftWallStart || rectStart || dimStart || (draftLedPoints.length > 0 ? draftLedPoints[draftLedPoints.length - 1] : null),
       orthoEnabled,
+      strictAngleLock: e.ctrlKey && tool === 'wall' && Boolean(draftWallStart),
     });
     setCursorWorld(snapped.point);
     setSnapInfo({ point: snapped.point, kind: snapped.snappedTo, guides: snapped.guides });
@@ -1123,6 +1125,7 @@ export const Canvas2D: React.FC<Canvas2DProps> = ({
         <div className="hud-overlay">
           <span>Длина стены:</span>
           <span className="hud-kbd">{typedLength || 'введите число + Enter'}</span>
+          <span className="hud-kbd">Ctrl — 45° / 90°</span>
           <span style={{ color: 'var(--text-secondary)' }}>Esc — завершить цепочку</span>
         </div>
       )}
