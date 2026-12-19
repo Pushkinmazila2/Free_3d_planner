@@ -16,6 +16,7 @@ Return ONLY valid JSON matching:
   "heightMm": 750,
   "shape": "rect",
   "color": "#64748b",
+  "powerWatts": 1500,
   "price": 24990,
   "currency": "RUB",
   "parts": [
@@ -71,6 +72,7 @@ export interface ParsedCustomObject extends FurnitureCatalogEntry {
   color?: string;
   parts?: ObjectPart[];
   holes?: DrillHole[];
+  powerWatts?: number;
   price?: number;
   currency?: string;
   // LED-specific fields when kind === 'led'
@@ -248,6 +250,11 @@ export function parseCustomObjectJson(raw: string): ParsedCustomObject[] {
       if (parsedHoles.length > 0) holes = parsedHoles;
     }
 
+    const powerWatts =
+      obj.powerWatts !== undefined && obj.powerWatts !== null && obj.powerWatts !== ''
+        ? Math.max(0, Math.round(Number(obj.powerWatts) || 0))
+        : undefined;
+
     results.push({
       kind: 'object',
       symbol: shape,
@@ -259,6 +266,7 @@ export function parseCustomObjectJson(raw: string): ParsedCustomObject[] {
       color: mainColor,
       parts,
       holes,
+      powerWatts,
       price,
       currency,
     });

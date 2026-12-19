@@ -10,6 +10,11 @@ export type ToolType =
   | 'text'
   | 'furniture'
   | 'led'
+  | 'panel'
+  | 'junction'
+  | 'outlet'
+  | 'switch'
+  | 'low_voltage'
   | 'calibrate'
   | 'eraser';
 
@@ -125,6 +130,7 @@ export interface FurnitureItem {
   color?: string;
   parts?: ObjectPart[];
   holes?: DrillHole[];
+  powerWatts?: number; // electrical consumption in Watts
   price?: number;
   currency?: string;
   comment?: string;
@@ -145,6 +151,32 @@ export interface LedStrip {
   pricePerMeter?: number;
   price?: number;
   comment?: string;
+}
+
+export type ElectricalNodeKind = 'panel' | 'junction' | 'outlet' | 'switch' | 'low_voltage';
+
+export interface ElectricalNode {
+  id: string;
+  kind: ElectricalNodeKind;
+  label: string;
+  x: number;
+  y: number;
+  elevationMm?: number;
+  powerWatts?: number;
+  cableType?: string; // 'auto' or explicit e.g. 'ВВГнг-LS 3×2.5'
+  groupName?: string;
+  price?: number;
+  comment?: string;
+}
+
+export interface ElectricalRoute {
+  id: string;
+  kind: 'power' | 'low_voltage';
+  fromId: string;
+  toId: string;
+  points: Point[];
+  cableType: string;
+  lengthM: number;
 }
 
 export interface DimensionLine {
@@ -182,6 +214,7 @@ export interface LayerVisibility {
   autoDimensions: boolean;
   furniture: boolean;
   ledStrips: boolean;
+  electrical: boolean;
   labels: boolean;
   underlay: boolean;
   rooms: boolean;
@@ -217,6 +250,8 @@ export interface FloorPlanState {
   openings: Opening[];
   furniture: FurnitureItem[];
   ledStrips?: LedStrip[];
+  electricalNodes?: ElectricalNode[];
+  electricalRoutes?: ElectricalRoute[];
   dimensions: DimensionLine[];
   labels: TextLabel[];
   underlay: UnderlayImage | null;
@@ -229,6 +264,7 @@ export type SelectionItem =
   | { kind: 'opening'; id: string }
   | { kind: 'furniture'; id: string }
   | { kind: 'led'; id: string }
+  | { kind: 'electrical'; id: string }
   | { kind: 'dimension'; id: string }
   | { kind: 'label'; id: string };
 

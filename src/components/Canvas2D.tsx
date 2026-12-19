@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  ElectricalNodeKind,
   FloorPlanState,
   LayerVisibility,
   Point,
@@ -23,6 +24,7 @@ import {
   wallLength,
 } from '../utils/geometry';
 import { renderFloorPlan2D } from '../utils/canvasRenderer';
+import { autoRouteElectrical } from '../utils/electricalCalculator';
 import { FurnitureCatalogEntry } from '../data/furnitureCatalog';
 
 type FurnitureTemplate = FurnitureCatalogEntry & { color?: string };
@@ -92,7 +94,7 @@ export const Canvas2D: React.FC<Canvas2DProps> = ({
 
   // Dragging state
   const dragRef = useRef<{
-    mode: 'pan' | 'marquee' | 'move_furniture' | 'move_label' | 'move_wall_ep1' | 'move_wall_ep2' | 'move_wall' | 'move_opening' | 'move_led' | 'move_led_pt' | null;
+    mode: 'pan' | 'marquee' | 'move_furniture' | 'move_label' | 'move_wall_ep1' | 'move_wall_ep2' | 'move_wall' | 'move_opening' | 'move_led' | 'move_led_pt' | 'move_electrical' | null;
     startScreen: Point;
     startWorld: Point;
     startPan: Point;
@@ -368,6 +370,13 @@ export const Canvas2D: React.FC<Canvas2DProps> = ({
       }
     }
 
+    // 7. Electrical nodes
+    for (const node of plan.electricalNodes || []) {
+      if (dist(world, { x: node.x, y: node.y }) <= tol * 1.4) {
+        return { kind: 'electrical', id: node.id };
+      }
+    }
+
     return null;
   };
 
@@ -537,6 +546,18 @@ export const Canvas2D: React.FC<Canvas2DProps> = ({
           targetId: strip.id,
           origLedPoints: strip.points.map((p) => ({ ...p })),
         };
+      } else if (hit.kind === 'electrical') {
+        const node = (plan.electricalNodes || []).find((n) => n.id === hit.id);
+        if (node) {
+          dragRef.current = {
+            mode: 'move_electrical',
+            startScreen: { x: e.clientX, y: e.clientY },
+            startWorld: rawWorld,
+            startPan: pan,
+            targetId: node.id,
+            origPos: { x: node.x, y: node.y },
+          };
+        }
       }
       return;
     }
@@ -685,6 +706,53 @@ export const Canvas2D: React.FC<Canvas2DProps> = ({
       return;
     }
 
+    if (
+      tool === 'panel' ||
+      tool === 'junction' ||
+      tool === 'outlet' ||
+      tool === 'switch' ||
+      tool === 'low_voltage'
+    ) {
+      const kind: ElectricalNodeKind = tool;
+      const labelMap: Record<ElectricalNodeKind, string> = {
+        panel: 'ЩР',
+        junction: 'РК',
+        outlet: 'Розетка',
+        switch: 'Выкл.',
+        low_voltage: 'RJ-45',
+      };
+      const elevMap: Record<ElectricalNodeKind, number> = {
+        panel: 1500,
+        junction: 2500,
+        outlet: 300,
+        switch: 900,
+        low_voltage: 300,
+      };
+      const newId = uid('el');
+      onChangePlan((prev) => {
+        const count = (prev.electricalNodes || []).filter((n) => n.kind === kind).length + 1;
+        const nextNodes = [
+          ...(prev.electricalNodes || []),
+          {
+            id: newId,
+            kind,
+            label: `${labelMap[kind]} ${count}`,
+            x: pt.x,
+            y: pt.y,
+            elevationMm: elevMap[kind],
+            cableType: 'auto',
+          },
+        ];
+        return {
+          ...prev,
+          electricalNodes: nextNodes,
+          electricalRoutes: autoRouteElectrical(nextNodes, prev.furniture),
+        };
+      });
+      onSelect([{ kind: 'electrical', id: newId }]);
+      return;
+    }
+
     if (tool === 'calibrate') {
       const next = [...calibratePts, rawWorld];
       if (next.length >= 2) {
@@ -713,6 +781,14 @@ export const Canvas2D: React.FC<Canvas2DProps> = ({
         if (hit.kind === 'dimension') return { ...prev, dimensions: prev.dimensions.filter((d) => d.id !== hit.id) };
         if (hit.kind === 'label') return { ...prev, labels: prev.labels.filter((l) => l.id !== hit.id) };
         if (hit.kind === 'led') return { ...prev, ledStrips: (prev.ledStrips || []).filter((s) => s.id !== hit.id) };
+        if (hit.kind === 'electrical') {
+          const nextNodes = (prev.electricalNodes || []).filter((n) => n.id !== hit.id);
+          return {
+            ...prev,
+            electricalNodes: nextNodes,
+            electricalRoutes: autoRouteElectrical(nextNodes, prev.furniture),
+          };
+        }
         return prev;
       });
       onSelect([]);
@@ -919,6 +995,24 @@ export const Canvas2D: React.FC<Canvas2DProps> = ({
         },
         false
       );
+    } else if (drag.mode === 'move_electrical' && drag.origPos) {
+      const dx = snapped.point.x - drag.startWorld.x;
+      const dy = snapped.point.y - drag.startWorld.y;
+      onChangePlan(
+        (prev) => {
+          const nextNodes = (prev.electricalNodes || []).map((n) =>
+            n.id === drag.targetId
+              ? { ...n, x: Math.round(drag.origPos!.x + dx), y: Math.round(drag.origPos!.y + dy) }
+              : n
+          );
+          return {
+            ...prev,
+            electricalNodes: nextNodes,
+            electricalRoutes: autoRouteElectrical(nextNodes, prev.furniture),
+          };
+        },
+        false
+      );
     }
   };
 
@@ -956,6 +1050,11 @@ export const Canvas2D: React.FC<Canvas2DProps> = ({
         for (const strip of plan.ledStrips || []) {
           if (strip.points.some((p) => inside(p.x, p.y))) {
             collected.push({ kind: 'led', id: strip.id });
+          }
+        }
+        for (const node of plan.electricalNodes || []) {
+          if (inside(node.x, node.y)) {
+            collected.push({ kind: 'electrical', id: node.id });
           }
         }
         if (e.ctrlKey || e.metaKey) {

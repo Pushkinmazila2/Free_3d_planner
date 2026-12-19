@@ -790,6 +790,112 @@ export function renderFloorPlan2D(opts: RenderOptions) {
     }
   }
 
+  // 8c. Electrical Wiring Routes & Nodes (Panel, Junction Boxes, Outlets, Switches, Low Voltage)
+  if (layers.electrical) {
+    // Routes
+    for (const r of plan.electricalRoutes || []) {
+      if (r.points.length < 2) continue;
+      ctx.save();
+      const isLow = r.kind === 'low_voltage';
+      ctx.strokeStyle = isLow ? '#a855f7' : '#ef4444';
+      ctx.lineWidth = 2 / zoom;
+      ctx.setLineDash(isLow ? [4 / zoom, 4 / zoom] : [8 / zoom, 4 / zoom]);
+      ctx.beginPath();
+      ctx.moveTo(r.points[0].x, r.points[0].y);
+      for (let i = 1; i < r.points.length; i++) {
+        ctx.lineTo(r.points[i].x, r.points[i].y);
+      }
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Cable type micro-label at midpoint
+      const midIdx = Math.floor(r.points.length / 2);
+      const a = r.points[Math.max(0, midIdx - 1)];
+      const b = r.points[midIdx];
+      const mx = (a.x + b.x) / 2;
+      const my = (a.y + b.y) / 2;
+      ctx.fillStyle = isLow ? '#c084fc' : '#fca5a5';
+      ctx.font = `600 ${Math.round(9.5 / zoom)}px Inter, sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.fillText(r.cableType.replace('ВВГнг-LS ', ''), mx, my - 6 / zoom);
+      ctx.restore();
+    }
+
+    // Nodes
+    for (const node of plan.electricalNodes || []) {
+      const isSel = hasSel('electrical', node.id);
+      const rad = 9 / zoom;
+      ctx.save();
+      ctx.translate(node.x, node.y);
+      ctx.lineWidth = (isSel ? 2.5 : 1.8) / zoom;
+
+      if (node.kind === 'panel') {
+        ctx.fillStyle = '#0f172a';
+        ctx.strokeStyle = isSel ? '#38bdf8' : '#ef4444';
+        ctx.fillRect(-rad * 1.4, -rad, rad * 2.8, rad * 2);
+        ctx.strokeRect(-rad * 1.4, -rad, rad * 2.8, rad * 2);
+        ctx.fillStyle = '#ef4444';
+        ctx.font = `bold ${Math.round(9 / zoom)}px Inter, sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('ЩР', 0, 0);
+      } else if (node.kind === 'junction') {
+        ctx.fillStyle = '#0f172a';
+        ctx.strokeStyle = isSel ? '#38bdf8' : '#f59e0b';
+        ctx.beginPath();
+        ctx.arc(0, 0, rad * 0.9, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(-rad * 0.6, -rad * 0.6);
+        ctx.lineTo(rad * 0.6, rad * 0.6);
+        ctx.moveTo(rad * 0.6, -rad * 0.6);
+        ctx.lineTo(-rad * 0.6, rad * 0.6);
+        ctx.stroke();
+      } else if (node.kind === 'low_voltage') {
+        ctx.fillStyle = '#0f172a';
+        ctx.strokeStyle = isSel ? '#38bdf8' : '#a855f7';
+        ctx.beginPath();
+        ctx.moveTo(0, -rad);
+        ctx.lineTo(rad, rad * 0.85);
+        ctx.lineTo(-rad, rad * 0.85);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      } else if (node.kind === 'switch') {
+        ctx.fillStyle = '#0f172a';
+        ctx.strokeStyle = isSel ? '#38bdf8' : '#eab308';
+        ctx.beginPath();
+        ctx.arc(0, 0, rad * 0.75, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(rad * 1.1, -rad * 1.1);
+        ctx.stroke();
+      } else {
+        // Outlet (розетка)
+        ctx.fillStyle = '#0f172a';
+        ctx.strokeStyle = isSel ? '#38bdf8' : '#ef4444';
+        ctx.beginPath();
+        ctx.arc(0, 0, rad * 0.85, Math.PI, 0);
+        ctx.lineTo(-rad * 0.85, 0);
+        ctx.fill();
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(0, -rad * 0.85);
+        ctx.lineTo(0, -rad * 1.4);
+        ctx.stroke();
+      }
+
+      ctx.fillStyle = isDark ? '#e2e8f0' : '#0f172a';
+      ctx.font = `600 ${Math.round(9.5 / zoom)}px Inter, sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.fillText(node.label, 0, rad * 1.75);
+      ctx.restore();
+    }
+  }
+
   // 9. Draft Wall / Rect / Dim / LED / Calibrate previews
   if (draftWallStart && draftCursor) {
     ctx.strokeStyle = '#38bdf8';
@@ -1051,6 +1157,12 @@ export function renderFloorPlan2D(opts: RenderOptions) {
       const l = plan.labels.find((x) => x.id === target.id);
       if (l) {
         ctx.strokeRect(l.x - 450, l.y - 160, 900, 320);
+      }
+    } else if (target.kind === 'electrical') {
+      const node = plan.electricalNodes?.find((x) => x.id === target.id);
+      if (node) {
+        const r = 13 / zoom;
+        ctx.strokeRect(node.x - r, node.y - r, r * 2, r * 2);
       }
     } else if (target.kind === 'led') {
       const strip = plan.ledStrips?.find((x) => x.id === target.id);

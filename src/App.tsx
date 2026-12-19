@@ -5,6 +5,7 @@ import {
   Calculator,
   ChevronDown,
   ChevronRight,
+  CircleDot,
   Compass,
   Copy,
   DoorOpen,
@@ -18,18 +19,22 @@ import {
   Maximize2,
   MousePointer,
   PenTool,
+  Plug,
   Plus,
   Redo2,
   RotateCw,
   Ruler,
   Sparkles,
   Square,
+  ToggleLeft,
   Trash2,
   Type,
   Undo2,
   Upload,
+  Wifi,
   Wrench,
   X,
+  Zap,
 } from 'lucide-react';
 import {
   DEFAULT_EXPORT_OPTIONS,
@@ -62,6 +67,13 @@ import {
   splitLedStripIntoSegments,
   SurfaceKind,
 } from './utils/materialCalculator';
+import {
+  autoRouteElectrical,
+  CABLE_OPTIONS,
+  computePanelSchedule,
+  inferNodePowerWatts,
+  pickMinCableType,
+} from './utils/electricalCalculator';
 import {
   detectRooms,
   formatArea,
@@ -147,6 +159,7 @@ export function App() {
     autoDimensions: true,
     furniture: true,
     ledStrips: true,
+    electrical: true,
     labels: true,
     underlay: true,
     rooms: true,
@@ -219,6 +232,10 @@ export function App() {
     () => calculateLedPowerSummary(plan.ledStrips || [], ledReservePercent),
     [plan.ledStrips, ledReservePercent]
   );
+  const electricalSummary = useMemo(
+    () => computePanelSchedule(plan.electricalNodes || [], plan.electricalRoutes || [], plan.furniture),
+    [plan.electricalNodes, plan.electricalRoutes, plan.furniture]
+  );
 
   const deleteSelectionItems = useCallback(
     (items: SelectionItem[]) => {
@@ -227,17 +244,23 @@ export function App() {
       const openingIds = new Set(items.filter((i) => i.kind === 'opening').map((i) => i.id));
       const furnIds = new Set(items.filter((i) => i.kind === 'furniture').map((i) => i.id));
       const ledIds = new Set(items.filter((i) => i.kind === 'led').map((i) => i.id));
+      const elIds = new Set(items.filter((i) => i.kind === 'electrical').map((i) => i.id));
       const dimIds = new Set(items.filter((i) => i.kind === 'dimension').map((i) => i.id));
       const labelIds = new Set(items.filter((i) => i.kind === 'label').map((i) => i.id));
-      updatePlan((prev) => ({
-        ...prev,
-        walls: prev.walls.filter((w) => !wallIds.has(w.id)),
-        openings: prev.openings.filter((o) => !openingIds.has(o.id) && !wallIds.has(o.wallId)),
-        furniture: prev.furniture.filter((f) => !furnIds.has(f.id)),
-        ledStrips: (prev.ledStrips || []).filter((s) => !ledIds.has(s.id)),
-        dimensions: prev.dimensions.filter((d) => !dimIds.has(d.id)),
-        labels: prev.labels.filter((l) => !labelIds.has(l.id)),
-      }));
+      updatePlan((prev) => {
+        const nextNodes = (prev.electricalNodes || []).filter((n) => !elIds.has(n.id));
+        return {
+          ...prev,
+          walls: prev.walls.filter((w) => !wallIds.has(w.id)),
+          openings: prev.openings.filter((o) => !openingIds.has(o.id) && !wallIds.has(o.wallId)),
+          furniture: prev.furniture.filter((f) => !furnIds.has(f.id)),
+          ledStrips: (prev.ledStrips || []).filter((s) => !ledIds.has(s.id)),
+          electricalNodes: nextNodes,
+          electricalRoutes: autoRouteElectrical(nextNodes, prev.furniture),
+          dimensions: prev.dimensions.filter((d) => !dimIds.has(d.id)),
+          labels: prev.labels.filter((l) => !labelIds.has(l.id)),
+        };
+      });
       setSelection([]);
     },
     [updatePlan]
@@ -435,13 +458,15 @@ export function App() {
     singleSel?.kind === 'furniture' ? plan.furniture.find((f) => f.id === singleSel.id) : undefined;
   const selectedLed =
     singleSel?.kind === 'led' ? (plan.ledStrips || []).find((s) => s.id === singleSel.id) : undefined;
+  const selectedElectrical =
+    singleSel?.kind === 'electrical' ? (plan.electricalNodes || []).find((n) => n.id === singleSel.id) : undefined;
   const selectedLabel =
     singleSel?.kind === 'label' ? plan.labels.find((l) => l.id === singleSel.id) : undefined;
 
-  const allCatalogItems = useMemo(
-    () => [...customObjects, ...FURNITURE_CATALOG],
-    [customObjects]
-  );
+  const allCatalogItems = useMemo(() => {
+    const customLabels = new Set(customObjects.map((c) => c.label));
+    return [...customObjects, ...FURNITURE_CATALOG.filter((f) => !customLabels.has(f.label))];
+  }, [customObjects]);
 
   const furnitureCategories = useMemo(() => {
     const map = new Map<string, FurnitureCatalogEntry[]>();
@@ -754,6 +779,26 @@ export function App() {
           </button>
           <button
             className="btn"
+            onClick={() => {
+              updatePlan((prev) => {
+                let nodes = prev.electricalNodes || [];
+                if (!nodes.some((n) => n.kind === 'panel')) {
+                  nodes = [
+                    { id: uid('el'), kind: 'panel', label: 'ЩР 1', x: 300, y: 300, elevationMm: 1500 },
+                    ...nodes,
+                  ];
+                }
+                const routes = autoRouteElectrical(nodes, prev.furniture);
+                return { ...prev, electricalNodes: nodes, electricalRoutes: routes };
+              });
+              notify('Проводка автоматически проложена от щитка через распаечные коробки');
+            }}
+            title="Автоматически проложить провода от щитка через распаечные коробки ко всем розеткам и слаботочке"
+          >
+            <Zap size={14} color="#ef4444" /> Авто-проводка
+          </button>
+          <button
+            className="btn"
             onClick={() => setCalcOpen(true)}
             title="Калькулятор отделки (стены, потолок, пол, грунт, стоимость)"
           >
@@ -868,6 +913,11 @@ export function App() {
             { id: 'text' as ToolType, label: 'Текст', icon: <Type size={18} /> },
             { id: 'furniture' as ToolType, label: 'Мебель', icon: <Armchair size={18} /> },
             { id: 'led' as ToolType, label: 'LED', icon: <Lightbulb size={18} /> },
+            { id: 'panel' as ToolType, label: 'Щиток', icon: <Zap size={18} /> },
+            { id: 'junction' as ToolType, label: 'Распайка', icon: <CircleDot size={18} /> },
+            { id: 'outlet' as ToolType, label: 'Розетка', icon: <Plug size={18} /> },
+            { id: 'switch' as ToolType, label: 'Выкл.', icon: <ToggleLeft size={18} /> },
+            { id: 'low_voltage' as ToolType, label: 'Слабот.', icon: <Wifi size={18} /> },
             { id: 'eraser' as ToolType, label: 'Удалить', icon: <Eraser size={18} /> },
           ].map((t) => (
             <button
@@ -902,29 +952,70 @@ export function App() {
                 <div key={cat}>
                   <div className="cat-title">{cat}</div>
                   <div className="furn-grid">
-                    {items.map((item, idx) => (
-                      <button
-                        key={`${item.symbol}_${item.label}_${idx}`}
-                        className={`furn-card ${
-                          selectedFurnitureTemplate.label === item.label &&
-                          selectedFurnitureTemplate.symbol === item.symbol
-                            ? 'active'
-                            : ''
-                        }`}
-                        onClick={() => setSelectedFurnitureTemplate(item)}
-                      >
-                        <span className="furn-card-name">{item.label}</span>
-                        <span className="furn-card-size">
-                          {item.width / 10}×{item.depth / 10} см
-                          {item.parts && item.parts.length > 1 ? ` • ${item.parts.length} ч.` : ''}
-                        </span>
-                        {item.price !== undefined && (
-                          <span style={{ fontSize: 10, color: 'var(--success)', fontWeight: 600 }}>
-                            {formatPrice(item.price, item.currency)}
+                    {items.map((item, idx) => {
+                      const isCustom = customObjects.some((c) => c.label === item.label);
+                      return (
+                        <div
+                          key={`${item.symbol}_${item.label}_${idx}`}
+                          className={`furn-card ${
+                            selectedFurnitureTemplate.label === item.label &&
+                            selectedFurnitureTemplate.symbol === item.symbol
+                              ? 'active'
+                              : ''
+                          }`}
+                          style={{ position: 'relative' }}
+                          onClick={() => setSelectedFurnitureTemplate(item)}
+                        >
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 2 }}>
+                            <span className="furn-card-name">{item.label}</span>
+                            <div style={{ display: 'flex', gap: 2, flexShrink: 0 }}>
+                              <button
+                                type="button"
+                                className="btn btn-icon"
+                                style={{ height: 18, width: 18, padding: 0, justifyContent: 'center' }}
+                                title="Редактировать объект в 3D-конструкторе"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setEditorInitialObj({
+                                    kind: 'object',
+                                    ...item,
+                                  });
+                                  setEditingPlanFurnitureId(null);
+                                  setObjectEditorOpen(true);
+                                }}
+                              >
+                                <Wrench size={10} />
+                              </button>
+                              {isCustom && (
+                                <button
+                                  type="button"
+                                  className="btn btn-danger btn-icon"
+                                  style={{ height: 18, width: 18, padding: 0, justifyContent: 'center' }}
+                                  title="Удалить из каталога"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    const next = customObjects.filter((c) => c.label !== item.label);
+                                    setCustomObjects(next);
+                                    localStorage.setItem('plandraft_custom_objects', JSON.stringify(next));
+                                  }}
+                                >
+                                  <X size={10} />
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                          <span className="furn-card-size">
+                            {item.width / 10}×{item.depth / 10} см
+                            {item.parts && item.parts.length > 1 ? ` • ${item.parts.length} ч.` : ''}
                           </span>
-                        )}
-                      </button>
-                    ))}
+                          {item.price !== undefined && (
+                            <span style={{ fontSize: 10, color: 'var(--success)', fontWeight: 600 }}>
+                              {formatPrice(item.price, item.currency)}
+                            </span>
+                          )}
+                        </div>
+                      );
+                    })}
                   </div>
                 </div>
               ))}
@@ -1440,6 +1531,27 @@ export function App() {
                   </div>
                 </div>
                 <div className="field-row">
+                  <label>Мощность (Вт)</label>
+                  <input
+                    className="field-input"
+                    type="number"
+                    step={50}
+                    min={0}
+                    placeholder="0"
+                    value={selectedFurniture.powerWatts ?? ''}
+                    onChange={(e) => {
+                      const raw = e.target.value;
+                      const val = raw === '' ? undefined : Math.max(0, Number(raw) || 0);
+                      updatePlan((p) => ({
+                        ...p,
+                        furniture: p.furniture.map((f) =>
+                          f.id === selectedFurniture.id ? { ...f, powerWatts: val } : f
+                        ),
+                      }));
+                    }}
+                  />
+                </div>
+                <div className="field-row">
                   <label>Поворот (°)</label>
                   <input
                     className="field-input"
@@ -1854,6 +1966,136 @@ export function App() {
                 </div>
               </>
             )}
+
+            {selectedElectrical && (
+              <>
+                <div className="field-row">
+                  <label>Название</label>
+                  <input
+                    className="field-input"
+                    value={selectedElectrical.label}
+                    onChange={(e) =>
+                      updatePlan((p) => ({
+                        ...p,
+                        electricalNodes: (p.electricalNodes || []).map((n) =>
+                          n.id === selectedElectrical.id ? { ...n, label: e.target.value } : n
+                        ),
+                      }))
+                    }
+                  />
+                </div>
+                <div className="field-row">
+                  <label>Мощность (Вт)</label>
+                  <input
+                    className="field-input"
+                    type="number"
+                    step={100}
+                    min={0}
+                    value={selectedElectrical.powerWatts ?? inferNodePowerWatts(selectedElectrical, plan.furniture)}
+                    onChange={(e) => {
+                      const val = Math.max(0, Number(e.target.value) || 0);
+                      updatePlan((p) => {
+                        const nextNodes = (p.electricalNodes || []).map((n) =>
+                          n.id === selectedElectrical.id ? { ...n, powerWatts: val } : n
+                        );
+                        return {
+                          ...p,
+                          electricalNodes: nextNodes,
+                          electricalRoutes: autoRouteElectrical(nextNodes, p.furniture),
+                        };
+                      });
+                    }}
+                  />
+                </div>
+                <div className="field-row">
+                  <label>Кабель</label>
+                  <select
+                    className="select-ctrl"
+                    value={selectedElectrical.cableType || 'auto'}
+                    onChange={(e) => {
+                      const ct = e.target.value;
+                      updatePlan((p) => {
+                        const nextNodes = (p.electricalNodes || []).map((n) =>
+                          n.id === selectedElectrical.id ? { ...n, cableType: ct } : n
+                        );
+                        return {
+                          ...p,
+                          electricalNodes: nextNodes,
+                          electricalRoutes: autoRouteElectrical(nextNodes, p.furniture),
+                        };
+                      });
+                    }}
+                  >
+                    {CABLE_OPTIONS.map((opt) => (
+                      <option key={opt} value={opt}>
+                        {opt === 'auto'
+                          ? `Авто (${pickMinCableType(inferNodePowerWatts(selectedElectrical, plan.furniture), selectedElectrical.kind)})`
+                          : opt}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="field-row">
+                  <label>От пола (мм)</label>
+                  <input
+                    className="field-input"
+                    type="number"
+                    step={50}
+                    min={0}
+                    value={selectedElectrical.elevationMm ?? 300}
+                    onChange={(e) => {
+                      const val = Math.max(0, Number(e.target.value) || 0);
+                      updatePlan((p) => {
+                        const nextNodes = (p.electricalNodes || []).map((n) =>
+                          n.id === selectedElectrical.id ? { ...n, elevationMm: val } : n
+                        );
+                        return {
+                          ...p,
+                          electricalNodes: nextNodes,
+                          electricalRoutes: autoRouteElectrical(nextNodes, p.furniture),
+                        };
+                      });
+                    }}
+                  />
+                </div>
+                <div className="field-row">
+                  <label>Цена (₽)</label>
+                  <input
+                    className="field-input"
+                    type="number"
+                    min={0}
+                    step={50}
+                    placeholder="—"
+                    value={selectedElectrical.price ?? ''}
+                    onChange={(e) => {
+                      const val = e.target.value === '' ? undefined : Math.max(0, Number(e.target.value) || 0);
+                      updatePlan((p) => ({
+                        ...p,
+                        electricalNodes: (p.electricalNodes || []).map((n) =>
+                          n.id === selectedElectrical.id ? { ...n, price: val } : n
+                        ),
+                      }));
+                    }}
+                  />
+                </div>
+                <div className="field-row">
+                  <label>Комментарий</label>
+                  <input
+                    className="field-input"
+                    placeholder="Заметка..."
+                    value={selectedElectrical.comment ?? ''}
+                    onChange={(e) =>
+                      updatePlan((p) => ({
+                        ...p,
+                        electricalNodes: (p.electricalNodes || []).map((n) =>
+                          n.id === selectedElectrical.id ? { ...n, comment: e.target.value } : n
+                        ),
+                      }))
+                    }
+                  />
+                </div>
+              </>
+            )}
           </div>
 
           {/* Underlay Controls */}
@@ -1909,6 +2151,7 @@ export function App() {
                 ['autoDimensions', 'Авто-размеры между объектами'],
                 ['furniture', 'Мебель и сантехника'],
                 ['ledStrips', 'Светодиодные ленты'],
+                ['electrical', 'Электрика и слаботочка'],
                 ['labels', 'Подписи помещений'],
                 ['underlay', 'Подложка для обводки'],
               ] as Array<[keyof LayerVisibility, string]>
@@ -3050,6 +3293,69 @@ export function App() {
               )}
             </div>
 
+            {/* Electrical Panel & Cable Calculator Section */}
+            <div
+              style={{
+                background: 'var(--bg-panel-elevated)',
+                border: '1px solid var(--border-strong)',
+                borderRadius: 8,
+                padding: 10,
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 6,
+              }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <span style={{ fontWeight: 700, display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <Zap size={14} color="#ef4444" /> Электрика, кабель и наполнение электрощитка
+                </span>
+                <span className="mono" style={{ fontSize: 11, color: 'var(--accent)' }}>
+                  Щиток: {electricalSummary.recommendedEnclosureModules} DIN-модулей
+                </span>
+              </div>
+
+              {(plan.electricalNodes || []).length === 0 ? (
+                <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                  Разместите на плане Щиток, Распаечные коробки, Розетки и Слаботочку (или нажмите «Авто-проводка»).
+                </div>
+              ) : (
+                <>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, color: 'var(--text-secondary)' }}>
+                    <span>Установленная: {(electricalSummary.totalConnectedWatts / 1000).toFixed(2)} кВт</span>
+                    <span>Расчётная (Кс=0.7): {(electricalSummary.demandWatts / 1000).toFixed(2)} кВт</span>
+                  </div>
+
+                  <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-secondary)', marginTop: 2 }}>
+                    Наполнение электрощитка ({electricalSummary.totalDinModules} из {electricalSummary.recommendedEnclosureModules} мод.):
+                  </div>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 4 }}>
+                    {electricalSummary.breakers.map((b, i) => (
+                      <div key={i} style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, padding: '3px 6px', background: 'var(--bg-app)', borderRadius: 4 }}>
+                        <span>{b.name} ({b.spec})</span>
+                        <span className="mono" style={{ color: 'var(--accent)' }}>{b.qty} шт.</span>
+                      </div>
+                    ))}
+                  </div>
+
+                  {electricalSummary.cableTotals.length > 0 && (
+                    <>
+                      <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-secondary)', marginTop: 2 }}>
+                        Минимальный кабель (автоподбор / выбор):
+                      </div>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                        {electricalSummary.cableTotals.map((c) => (
+                          <div key={c.cableType} style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, padding: '2px 6px', background: 'var(--bg-app)', borderRadius: 4 }}>
+                            <span>{c.cableType}</span>
+                            <span className="mono" style={{ color: 'var(--success)' }}>{c.lengthM.toFixed(1)} м</span>
+                          </div>
+                        ))}
+                      </div>
+                    </>
+                  )}
+                </>
+              )}
+            </div>
+
             {/* Grand totals */}
             <div
               style={{
@@ -3100,7 +3406,11 @@ export function App() {
             setEditingPlanFurnitureId(null);
           }}
           onSave={(savedObj) => {
-            const nextCustom = [savedObj, ...customObjects.filter((c) => c.label !== savedObj.label)];
+            const oldLabel = editorInitialObj?.label;
+            const nextCustom = [
+              savedObj,
+              ...customObjects.filter((c) => c.label !== savedObj.label && (!oldLabel || c.label !== oldLabel)),
+            ];
             setCustomObjects(nextCustom);
             localStorage.setItem('plandraft_custom_objects', JSON.stringify(nextCustom));
             setSelectedFurnitureTemplate(savedObj);
