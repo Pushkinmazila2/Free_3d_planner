@@ -450,6 +450,57 @@ export function renderFloorPlan2D(opts: RenderOptions) {
     }
   }
 
+  // 5b. Automatic Wall Length & Non-Orthogonal Angle Labels
+  if (layers.dimensions) {
+    for (const w of plan.walls) {
+      const len = wallLength(w);
+      if (len < 100) continue;
+      const angleRad = Math.atan2(w.y2 - w.y1, w.x2 - w.x1);
+      let deg = (angleRad * 180) / Math.PI;
+      if (deg < 0) deg += 360;
+      const mod90 = Math.abs(deg % 90);
+      const isOrtho = mod90 < 0.5 || Math.abs(mod90 - 90) < 0.5;
+      const displayDeg = deg > 180 ? 360 - deg : deg;
+
+      const lenText = gostMode ? String(Math.round(len)) : formatLength(len, plan.units);
+      const label = isOrtho ? lenText : `${lenText} • ∠${displayDeg.toFixed(1)}°`;
+
+      const nx = -(w.y2 - w.y1) / len;
+      const ny = (w.x2 - w.x1) / len;
+      const off = w.thickness / 2 + 160;
+      const mx = (w.x1 + w.x2) / 2 + nx * off;
+      const my = (w.y1 + w.y2) / 2 + ny * off;
+
+      let textAngle = angleRad;
+      if (Math.cos(textAngle) < 0) textAngle += Math.PI;
+
+      ctx.save();
+      ctx.translate(mx, my);
+      ctx.rotate(textAngle);
+      ctx.font = `600 ${Math.round(10.5 / zoom)}px Inter, sans-serif`;
+      const tw = ctx.measureText(label).width;
+      const pad = 4 / zoom;
+      const bh = 14 / zoom;
+
+      if (!gostMode) {
+        ctx.fillStyle = isDark ? 'rgba(9, 13, 22, 0.82)' : 'rgba(255, 255, 255, 0.85)';
+        ctx.fillRect(-tw / 2 - pad, -bh / 2, tw + pad * 2, bh);
+      }
+
+      ctx.fillStyle = !isOrtho
+        ? '#f59e0b'
+        : gostMode
+        ? '#0f172a'
+        : isDark
+        ? '#94a3b8'
+        : '#475569';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(label, 0, 0);
+      ctx.restore();
+    }
+  }
+
   // 6. Openings (Doors & Windows)
   for (const op of plan.openings) {
     const wall = plan.walls.find((w) => w.id === op.wallId);

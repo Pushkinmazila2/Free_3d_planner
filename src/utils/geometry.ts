@@ -1,4 +1,4 @@
-import { DetectedRoom, FurnitureItem, Opening, Point, TextLabel, UnitSystem, Wall } from '../types/cad';
+import { DetectedRoom, FurnitureItem, LedStrip, Opening, Point, TextLabel, UnitSystem, Wall } from '../types/cad';
 
 export function uid(prefix = 'id'): string {
   return `${prefix}_${Math.random().toString(36).slice(2, 9)}`;
@@ -496,11 +496,13 @@ export function computeNearestClearances(
 export function getRoomContents(
   room: DetectedRoom,
   furniture: FurnitureItem[],
-  labels: TextLabel[]
-): { name?: string; items: FurnitureItem[] } {
+  labels: TextLabel[],
+  ledStrips: LedStrip[] = []
+): { name?: string; items: FurnitureItem[]; ledStrips: LedStrip[] } {
   const lbl = labels.find((l) => pointInPolygon({ x: l.x, y: l.y }, room.points));
   const items = furniture.filter((f) => pointInPolygon({ x: f.x, y: f.y }, room.points));
-  return { name: lbl?.text, items };
+  const leds = ledStrips.filter((s) => s.points.some((pt) => pointInPolygon(pt, room.points)));
+  return { name: lbl?.text, items, ledStrips: leds };
 }
 
 /**

@@ -109,6 +109,7 @@ export interface LedStrip {
   color: string;
   brightnessPercent?: number; // 1..100
   lumensPerMeter?: number; // lm/m
+  rollLengthM?: number; // standard roll/imported strip length in meters (e.g. 5)
   elevationMm?: number; // height from floor in 3D
   pricePerMeter?: number;
   price?: number;

@@ -5,6 +5,7 @@ import {
   computePlanSurfaceAreas,
   DEFAULT_CALCULATOR_CONFIG,
   pickStandardPsuWatts,
+  splitLedStripIntoSegments,
 } from './materialCalculator';
 import { SAMPLE_APARTMENT } from '../data/sampleApartment';
 import { detectRooms } from './geometry';
@@ -54,5 +55,23 @@ describe('materialCalculator', () => {
     expect(summary.psu24VNominal).toBe(100);
     expect(pickStandardPsuWatts(90)).toBe(100);
     expect(summary.totalCost).toBeCloseTo(2250, 1);
+  });
+
+  it('splits a 6m LED strip into 5m + 1m segments based on rollLengthM', () => {
+    const segments = splitLedStripIntoSegments({
+      id: 'led2',
+      label: 'Подсветка потолка',
+      points: [
+        { x: 0, y: 0 },
+        { x: 6000, y: 0 },
+      ],
+      wattsPerMeter: 14.4,
+      voltage: 24,
+      color: '#fde047',
+      rollLengthM: 5,
+    });
+    expect(segments).toHaveLength(2);
+    expect(segments[0].lengthM).toBe(5);
+    expect(segments[1].lengthM).toBe(1);
   });
 });

@@ -58,6 +58,7 @@ import {
   DEFAULT_CALCULATOR_CONFIG,
   ledStripLengthM,
   pickStandardPsuWatts,
+  splitLedStripIntoSegments,
   SurfaceKind,
 } from './utils/materialCalculator';
 import {
@@ -466,13 +467,14 @@ export function App() {
           label: l.label,
           points: [
             { x: 1000, y: 1000 + idx * 400 },
-            { x: 1000 + (l.lengthMm ?? 4000), y: 1000 + idx * 400 },
+            { x: 1000 + (l.lengthMm ?? 5000), y: 1000 + idx * 400 },
           ],
           wattsPerMeter: l.wattsPerMeter ?? 14.4,
           voltage: l.voltage ?? 24,
           color: l.color || '#fde047',
           brightnessPercent: l.brightnessPercent ?? 100,
           lumensPerMeter: l.lumensPerMeter ?? 1200,
+          rollLengthM: (l.lengthMm ?? 5000) / 1000,
           elevationMm: 2620,
           pricePerMeter: l.pricePerMeter,
           price: l.price,
@@ -1452,6 +1454,33 @@ export function App() {
                   <span className="mono">{ledStripLengthM(selectedLed).toFixed(2)} м</span>
                 </div>
                 <div className="field-row">
+                  <label>Бухта / шаг (м)</label>
+                  <input
+                    className="field-input"
+                    type="number"
+                    step={0.5}
+                    min={0.5}
+                    value={selectedLed.rollLengthM ?? 5}
+                    onChange={(e) => {
+                      const val = Math.max(0.5, Number(e.target.value) || 5);
+                      updatePlan((p) => ({
+                        ...p,
+                        ledStrips: (p.ledStrips || []).map((s) =>
+                          s.id === selectedLed.id ? { ...s, rollLengthM: val } : s
+                        ),
+                      }));
+                    }}
+                  />
+                </div>
+                <div className="field-row">
+                  <label>Сегменты</label>
+                  <span className="mono" style={{ fontSize: 11, color: 'var(--accent)' }}>
+                    {splitLedStripIntoSegments(selectedLed)
+                      .map((seg) => `${seg.lengthM}м`)
+                      .join(' + ')}
+                  </span>
+                </div>
+                <div className="field-row">
                   <label>Мощность (Вт/м)</label>
                   <input
                     className="field-input"
@@ -1726,7 +1755,13 @@ export function App() {
               </div>
             ) : (
               rooms.map((r, idx) => {
-                const { name, items } = getRoomContents(r, plan.furniture, plan.labels);
+                const { name, items, ledStrips: roomLeds } = getRoomContents(
+                  r,
+                  plan.furniture,
+                  plan.labels,
+                  plan.ledStrips || []
+                );
+                const totalCount = items.length + roomLeds.length;
                 const isOpen = expandedRoomIdx === idx;
                 return (
                   <div key={r.id} className="room-card">
@@ -1738,13 +1773,13 @@ export function App() {
                       <span className="room-title-wrap">
                         {isOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
                         <span>{name || `Помещение ${idx + 1}`}</span>
-                        <span className="room-count">({items.length})</span>
+                        <span className="room-count">({totalCount})</span>
                       </span>
                       <span className="room-area">{formatArea(r.areaSqM, plan.units)}</span>
                     </button>
                     {isOpen && (
                       <div className="room-items">
-                        {items.length === 0 ? (
+                        {totalCount === 0 ? (
                           <div className="room-empty">Нет объектов внутри</div>
                         ) : (
                           <>
@@ -2051,6 +2086,134 @@ export function App() {
                                           }
                                         />
                                       </label>
+                                    </div>
+                                  )}
+                                </div>
+                              );
+                            })}
+                            {roomLeds.map((strip) => {
+                              const segments = splitLedStripIntoSegments(strip);
+                              const isLedSel = selection.some((s) => s.kind === 'led' && s.id === strip.id);
+                              const isLedOpen = expandedRoomObjectId === strip.id;
+                              return (
+                                <div
+                                  key={strip.id}
+                                  style={{
+                                    border: '1px solid var(--border-subtle)',
+                                    borderRadius: 5,
+                                    padding: '4px 5px',
+                                    background: isLedSel ? 'var(--accent-soft)' : 'rgba(15, 23, 42, 0.45)',
+                                    marginTop: 2,
+                                  }}
+                                >
+                                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 4 }}>
+                                    <span
+                                      style={{ fontSize: 11, fontWeight: 600, color: strip.color || '#fde047', cursor: 'pointer', flex: 1 }}
+                                      onClick={(e) => {
+                                        setTool('select');
+                                        if (e.ctrlKey || e.metaKey) {
+                                          setSelection((prev) =>
+                                            prev.some((s) => s.kind === 'led' && s.id === strip.id)
+                                              ? prev.filter((s) => !(s.kind === 'led' && s.id === strip.id))
+                                              : [...prev, { kind: 'led', id: strip.id }]
+                                          );
+                                        } else {
+                                          setSelection([{ kind: 'led', id: strip.id }]);
+                                        }
+                                      }}
+                                    >
+                                      {strip.label} ({segments.length} шт.)
+                                    </span>
+                                    <button
+                                      type="button"
+                                      className="btn"
+                                      style={{ height: 20, padding: '0 5px', fontSize: 10 }}
+                                      onClick={() => setExpandedRoomObjectId(isLedOpen ? null : strip.id)}
+                                    >
+                                      {isLedOpen ? 'Скрыть' : 'Раскрыть'}
+                                    </button>
+                                  </div>
+                                  <div style={{ display: 'flex', flexDirection: 'column', gap: 1, paddingLeft: 10, marginTop: 2 }}>
+                                    {segments.map((seg) => (
+                                      <div key={seg.index} style={{ display: 'flex', justifyContent: 'space-between', fontSize: 10, color: 'var(--text-secondary)' }}>
+                                        <span>↳ {seg.label}</span>
+                                        <span className="mono">{seg.lengthM.toFixed(2)} м • {seg.watts} Вт</span>
+                                      </div>
+                                    ))}
+                                  </div>
+                                  {isLedOpen && (
+                                    <div style={{ marginTop: 4, display: 'flex', flexDirection: 'column', gap: 4, fontSize: 11 }}>
+                                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 4 }}>
+                                        <label style={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
+                                          <span style={{ color: 'var(--text-muted)', fontSize: 10 }}>Бухта (м)</span>
+                                          <input
+                                            className="field-input"
+                                            style={{ width: '100%', height: 22, fontSize: 11 }}
+                                            type="number"
+                                            step={0.5}
+                                            min={0.5}
+                                            value={strip.rollLengthM ?? 5}
+                                            onChange={(e) => {
+                                              const v = Math.max(0.5, Number(e.target.value) || 5);
+                                              updatePlan((p) => ({
+                                                ...p,
+                                                ledStrips: (p.ledStrips || []).map((s) => (s.id === strip.id ? { ...s, rollLengthM: v } : s)),
+                                              }));
+                                            }}
+                                          />
+                                        </label>
+                                        <label style={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
+                                          <span style={{ color: 'var(--text-muted)', fontSize: 10 }}>Яркость %</span>
+                                          <input
+                                            className="field-input"
+                                            style={{ width: '100%', height: 22, fontSize: 11 }}
+                                            type="number"
+                                            min={10}
+                                            max={100}
+                                            value={strip.brightnessPercent ?? 100}
+                                            onChange={(e) => {
+                                              const v = Math.max(10, Math.min(100, Number(e.target.value) || 100));
+                                              updatePlan((p) => ({
+                                                ...p,
+                                                ledStrips: (p.ledStrips || []).map((s) => (s.id === strip.id ? { ...s, brightnessPercent: v } : s)),
+                                              }));
+                                            }}
+                                          />
+                                        </label>
+                                        <label style={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
+                                          <span style={{ color: 'var(--text-muted)', fontSize: 10 }}>Цена (₽)</span>
+                                          <input
+                                            className="field-input"
+                                            style={{ width: '100%', height: 22, fontSize: 11 }}
+                                            type="number"
+                                            min={0}
+                                            placeholder="—"
+                                            value={strip.price ?? ''}
+                                            onChange={(e) => {
+                                              const raw = e.target.value;
+                                              const v = raw === '' ? undefined : Math.max(0, Number(raw) || 0);
+                                              updatePlan((p) => ({
+                                                ...p,
+                                                ledStrips: (p.ledStrips || []).map((s) => (s.id === strip.id ? { ...s, price: v } : s)),
+                                              }));
+                                            }}
+                                          />
+                                        </label>
+                                      </div>
+                                      <input
+                                        className="field-input"
+                                        style={{ width: '100%', height: 22, fontSize: 11 }}
+                                        placeholder="Комментарий по ленте..."
+                                        value={strip.comment ?? ''}
+                                        onChange={(e) =>
+                                          updatePlan((p) => ({
+                                            ...p,
+                                            ledStrips: (p.ledStrips || []).map((s) =>
+                                              s.id === strip.id ? { ...s, comment: e.target.value } : s
+                                            ),
+                                          }))
+                                        }
+                                      />
                                     </div>
                                   )}
                                 </div>

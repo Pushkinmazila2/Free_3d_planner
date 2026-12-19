@@ -328,3 +328,35 @@ export function calculateLedPowerSummary(
     totalCost: items.reduce((s, i) => s + i.cost, 0),
   };
 }
+
+export interface LedStripSegment {
+  index: number;
+  label: string;
+  lengthM: number;
+  watts: number;
+}
+
+/**
+ * Split a total LED strip run into discrete roll-sized segments (e.g. 6m -> 5m + 1m).
+ */
+export function splitLedStripIntoSegments(strip: LedStrip): LedStripSegment[] {
+  const totalM = ledStripLengthM(strip);
+  const rollM = Math.max(0.5, strip.rollLengthM ?? 5);
+  if (totalM <= 0.01) return [];
+
+  const segments: LedStripSegment[] = [];
+  let remaining = totalM;
+  let idx = 1;
+  while (remaining > 0.02 && idx <= 50) {
+    const segLen = Math.min(rollM, remaining);
+    segments.push({
+      index: idx,
+      label: `${strip.label} #${idx}`,
+      lengthM: Number(segLen.toFixed(2)),
+      watts: Number((segLen * strip.wattsPerMeter).toFixed(1)),
+    });
+    remaining = Number((remaining - segLen).toFixed(4));
+    idx++;
+  }
+  return segments;
+}
