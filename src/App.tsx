@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Armchair,
   Box,
+  Calculator,
   ChevronDown,
   ChevronRight,
   Compass,
@@ -47,6 +48,12 @@ import {
   parseCustomObjectJson,
   ParsedCustomObject,
 } from './utils/customObjectParser';
+import {
+  calculateMaterialEstimates,
+  CalculatorConfig,
+  DEFAULT_CALCULATOR_CONFIG,
+  SurfaceKind,
+} from './utils/materialCalculator';
 import {
   detectRooms,
   formatArea,
@@ -133,6 +140,8 @@ export function App() {
   const [exportOpen, setExportOpen] = useState(false);
   const [exportModalFormat, setExportModalFormat] = useState<'svg' | 'dxf' | 'png_light' | 'png_blueprint' | 'pdf' | null>(null);
   const [exportOptions, setExportOptions] = useState<ExportOptions>(DEFAULT_EXPORT_OPTIONS);
+  const [calcOpen, setCalcOpen] = useState(false);
+  const [calcConfig, setCalcConfig] = useState<CalculatorConfig>(DEFAULT_CALCULATOR_CONFIG);
   const [expandedRoomIdx, setExpandedRoomIdx] = useState<number | null>(0);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
 
@@ -182,6 +191,10 @@ export function App() {
   const totalAreaSqM = useMemo(
     () => rooms.reduce((acc, r) => acc + r.areaSqM, 0),
     [rooms]
+  );
+  const calcSummary = useMemo(
+    () => calculateMaterialEstimates(plan, rooms, calcConfig),
+    [plan, rooms, calcConfig]
   );
 
   const deleteSelectionItems = useCallback(
@@ -536,6 +549,13 @@ export function App() {
             title="Создать свой объект через внешний ИИ (JSON)"
           >
             <Sparkles size={14} /> Свой объект
+          </button>
+          <button
+            className="btn"
+            onClick={() => setCalcOpen(true)}
+            title="Калькулятор отделки (стены, потолок, пол, грунт, стоимость)"
+          >
+            <Calculator size={14} /> Калькулятор
           </button>
 
           {/* Import Dropdown */}
@@ -1568,6 +1588,234 @@ export function App() {
               <button className="btn btn-accent" onClick={runConfirmedExport}>
                 <Download size={14} /> Экспортировать
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Material & Primer Calculator Modal */}
+      {calcOpen && (
+        <div className="modal-backdrop" onClick={() => setCalcOpen(false)}>
+          <div
+            className="modal-card"
+            style={{ width: 720, maxHeight: '88vh', overflowY: 'auto' }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <div className="modal-title">Калькулятор отделки и материалов</div>
+              <div style={{ display: 'flex', gap: 6 }}>
+                <button
+                  className="btn"
+                  onClick={() => setCalcConfig(DEFAULT_CALCULATOR_CONFIG)}
+                  title="Сбросить нормы расхода и цены"
+                >
+                  Сбросить
+                </button>
+                <button className="btn btn-icon" onClick={() => setCalcOpen(false)}>
+                  <X size={14} />
+                </button>
+              </div>
+            </div>
+
+            {/* Auto-detected areas summary */}
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: 'repeat(3, 1fr)',
+                gap: 8,
+                background: 'var(--bg-app)',
+                padding: 10,
+                borderRadius: 8,
+                border: '1px solid var(--border-subtle)',
+              }}
+            >
+              <div>
+                <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>Площадь пола / потолка</div>
+                <div className="mono" style={{ fontSize: 15, fontWeight: 700, color: 'var(--accent)' }}>
+                  {calcSummary.areas.floorAreaSqM.toFixed(2)} м²
+                </div>
+              </div>
+              <div>
+                <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>Стены (чистая, без проёмов)</div>
+                <div className="mono" style={{ fontSize: 15, fontWeight: 700, color: 'var(--accent)' }}>
+                  {calcSummary.areas.netWallAreaSqM.toFixed(2)} м²
+                </div>
+              </div>
+              <div>
+                <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>Вычет окон и дверей</div>
+                <div className="mono" style={{ fontSize: 15, fontWeight: 700, color: 'var(--text-secondary)' }}>
+                  −{calcSummary.areas.openingsAreaSqM.toFixed(2)} м²
+                </div>
+              </div>
+            </div>
+
+            {/* Surface cards */}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              {(['walls', 'ceiling', 'floor'] as SurfaceKind[]).map((kind) => {
+                const cfg = calcConfig[kind];
+                const res = calcSummary.surfaces.find((s) => s.kind === kind)!;
+                const updateSurface = (patch: Partial<typeof cfg>) =>
+                  setCalcConfig((prev) => ({
+                    ...prev,
+                    [kind]: { ...prev[kind], ...patch },
+                  }));
+
+                return (
+                  <div
+                    key={kind}
+                    style={{
+                      background: 'var(--bg-panel-elevated)',
+                      border: '1px solid var(--border-strong)',
+                      borderRadius: 8,
+                      padding: 10,
+                      opacity: cfg.enabled ? 1 : 0.55,
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+                      <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 700, cursor: 'pointer' }}>
+                        <input
+                          type="checkbox"
+                          checked={cfg.enabled}
+                          onChange={(e) => updateSurface({ enabled: e.target.checked })}
+                        />
+                        <span>{cfg.label}</span>
+                        <span className="mono" style={{ fontSize: 12, color: 'var(--accent)' }}>
+                          ({res.areaSqM.toFixed(2)} м²)
+                        </span>
+                      </label>
+                      <span className="mono" style={{ fontWeight: 700, color: 'var(--success)' }}>
+                        {formatPrice(res.totalCost, 'RUB')}
+                      </span>
+                    </div>
+
+                    {cfg.enabled && (
+                      <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 1fr 1fr 1fr 1.1fr', gap: 8, alignItems: 'center', fontSize: 11 }}>
+                        <span style={{ color: 'var(--text-secondary)', fontWeight: 600 }}>Грунтовка</span>
+                        <label style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                          <span style={{ color: 'var(--text-muted)' }}>Слоёв</span>
+                          <input
+                            className="field-input"
+                            style={{ width: '100%', height: 26 }}
+                            type="number"
+                            min={0}
+                            step={1}
+                            value={cfg.primerLayers}
+                            onChange={(e) => updateSurface({ primerLayers: Math.max(0, Number(e.target.value) || 0) })}
+                          />
+                        </label>
+                        <label style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                          <span style={{ color: 'var(--text-muted)' }}>Расход (л/м²)</span>
+                          <input
+                            className="field-input"
+                            style={{ width: '100%', height: 26 }}
+                            type="number"
+                            min={0}
+                            step={0.01}
+                            value={cfg.primerConsumptionPerSqM}
+                            onChange={(e) => updateSurface({ primerConsumptionPerSqM: Math.max(0, Number(e.target.value) || 0) })}
+                          />
+                        </label>
+                        <label style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                          <span style={{ color: 'var(--text-muted)' }}>Цена / л (₽)</span>
+                          <input
+                            className="field-input"
+                            style={{ width: '100%', height: 26 }}
+                            type="number"
+                            min={0}
+                            step={10}
+                            value={cfg.primerPricePerUnit}
+                            onChange={(e) => updateSurface({ primerPricePerUnit: Math.max(0, Number(e.target.value) || 0) })}
+                          />
+                        </label>
+                        <div style={{ textAlign: 'right' }}>
+                          <div className="mono">{res.primerAmount.toFixed(1)} л</div>
+                          <div className="mono" style={{ color: 'var(--text-secondary)' }}>{formatPrice(res.primerCost, 'RUB')}</div>
+                        </div>
+
+                        <span style={{ color: 'var(--text-secondary)', fontWeight: 600 }}>{cfg.finishName}</span>
+                        <label style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                          <span style={{ color: 'var(--text-muted)' }}>Слоёв</span>
+                          <input
+                            className="field-input"
+                            style={{ width: '100%', height: 26 }}
+                            type="number"
+                            min={0}
+                            step={1}
+                            value={cfg.finishLayers}
+                            onChange={(e) => updateSurface({ finishLayers: Math.max(0, Number(e.target.value) || 0) })}
+                          />
+                        </label>
+                        <label style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                          <span style={{ color: 'var(--text-muted)' }}>Расход ({cfg.finishUnit}/м²)</span>
+                          <input
+                            className="field-input"
+                            style={{ width: '100%', height: 26 }}
+                            type="number"
+                            min={0}
+                            step={0.01}
+                            value={cfg.finishConsumptionPerSqM}
+                            onChange={(e) => updateSurface({ finishConsumptionPerSqM: Math.max(0, Number(e.target.value) || 0) })}
+                          />
+                        </label>
+                        <label style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                          <span style={{ color: 'var(--text-muted)' }}>Цена / {cfg.finishUnit} (₽)</span>
+                          <input
+                            className="field-input"
+                            style={{ width: '100%', height: 26 }}
+                            type="number"
+                            min={0}
+                            step={10}
+                            value={cfg.finishPricePerUnit}
+                            onChange={(e) => updateSurface({ finishPricePerUnit: Math.max(0, Number(e.target.value) || 0) })}
+                          />
+                        </label>
+                        <div style={{ textAlign: 'right' }}>
+                          <div className="mono">{res.finishAmount.toFixed(1)} {cfg.finishUnit}</div>
+                          <div className="mono" style={{ color: 'var(--text-secondary)' }}>{formatPrice(res.finishCost, 'RUB')}</div>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Grand totals */}
+            <div
+              style={{
+                background: 'var(--bg-app)',
+                border: '1px solid var(--accent)',
+                borderRadius: 8,
+                padding: 12,
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 4,
+              }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12 }}>
+                <span style={{ color: 'var(--text-secondary)' }}>Всего грунтовки:</span>
+                <span className="mono">
+                  {calcSummary.totalPrimerLiters.toFixed(1)} л ({formatPrice(calcSummary.totalPrimerCost, 'RUB')})
+                </span>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12 }}>
+                <span style={{ color: 'var(--text-secondary)' }}>Всего финишных покрытий:</span>
+                <span className="mono">{formatPrice(calcSummary.totalFinishCost, 'RUB')}</span>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13, fontWeight: 700, marginTop: 2 }}>
+                <span>Итого отделка (стены + потолок + пол):</span>
+                <span className="mono" style={{ color: 'var(--success)' }}>
+                  {formatPrice(calcSummary.totalMaterialsCost, 'RUB')}
+                </span>
+              </div>
+              {calcSummary.totalFurnitureCost > 0 && (
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13, fontWeight: 700 }}>
+                  <span>Общая смета (отделка + мебель):</span>
+                  <span className="mono" style={{ color: 'var(--accent)' }}>
+                    {formatPrice(calcSummary.grandTotalCost, 'RUB')}
+                  </span>
+                </div>
+              )}
             </div>
           </div>
         </div>
