@@ -1,0 +1,191 @@
+import { jsPDF } from 'jspdf';
+import * as pdfjsLib from 'pdfjs-dist';
+import pdfjsWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
+import { DetectedRoom, FloorPlanState, UnderlayImage } from '../types/cad';
+import { formatArea, formatLength, getOpeningWorldGeometry, wallLength } from '../utils/geometry';
+
+pdfjsLib.GlobalWorkerOptions.workerSrc = pdfjsWorkerUrl;
+
+export function exportToPdf(plan: FloorPlanState, rooms: DetectedRoom[]): void {
+  // A3 landscape in mm (420 x 297)
+  const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a3' });
+  const pageW = 420;
+  const pageH = 297;
+  const margin = 15;
+  const drawW = pageW - margin * 2;
+  const drawH = pageH - margin * 2 - 22; // reserve bottom title block
+
+  // Compute plan bounds in mm
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  const expand = (x: number, y: number, pad = 0) => {
+    minX = Math.min(minX, x - pad);
+    minY = Math.min(minY, y - pad);
+    maxX = Math.max(maxX, x + pad);
+    maxY = Math.max(maxY, y + pad);
+  };
+  for (const w of plan.walls) {
+    expand(w.x1, w.y1, w.thickness);
+    expand(w.x2, w.y2, w.thickness);
+  }
+  for (const f of plan.furniture) {
+    expand(f.x, f.y, Math.max(f.width, f.depth));
+  }
+  if (!Number.isFinite(minX)) {
+    minX = 0; minY = 0; maxX = 10000; maxY = 8000;
+  }
+
+  const worldW = Math.max(1000, maxX - minX + 1200);
+  const worldH = Math.max(1000, maxY - minY + 1200);
+  const scale = Math.min(drawW / worldW, drawH / worldH);
+  const offsetX = margin + (drawW - worldW * scale) / 2 - (minX - 600) * scale;
+  const offsetY = margin + (drawH - worldH * scale) / 2 - (minY - 600) * scale;
+
+  const tx = (x: number) => offsetX + x * scale;
+  const ty = (y: number) => offsetY + y * scale;
+
+  // Sheet border
+  doc.setDrawColor(30, 41, 59);
+  doc.setLineWidth(0.4);
+  doc.rect(margin - 4, margin - 4, pageW - (margin - 4) * 2, pageH - (margin - 4) * 2);
+
+  // Furniture
+  doc.setDrawColor(100, 116, 139);
+  doc.setFillColor(248, 250, 252);
+  doc.setLineWidth(0.25);
+  for (const f of plan.furniture) {
+    const rad = (f.rotation * Math.PI) / 180;
+    const cos = Math.cos(rad);
+    const sin = Math.sin(rad);
+    const hw = f.width / 2;
+    const hd = f.depth / 2;
+    const pts = [
+      { x: -hw, y: -hd },
+      { x: hw, y: -hd },
+      { x: hw, y: hd },
+      { x: -hw, y: hd },
+    ].map((c) => ({
+      x: tx(f.x + c.x * cos - c.y * sin),
+      y: ty(f.y + c.x * sin + c.y * cos),
+    }));
+    for (let i = 0; i < 4; i++) {
+      const a = pts[i];
+      const b = pts[(i + 1) % 4];
+      doc.line(a.x, a.y, b.x, b.y);
+    }
+  }
+
+  // Walls
+  doc.setDrawColor(15, 23, 42);
+  for (const w of plan.walls) {
+    doc.setLineWidth(Math.max(0.6, w.thickness * scale));
+    doc.line(tx(w.x1), ty(w.y1), tx(w.x2), ty(w.y2));
+  }
+
+  // Openings
+  for (const op of plan.openings) {
+    const wall = plan.walls.find((w) => w.id === op.wallId);
+    if (!wall) continue;
+    const g = getOpeningWorldGeometry(op, wall);
+    doc.setDrawColor(255, 255, 255);
+    doc.setLineWidth(Math.max(0.8, (wall.thickness + 20) * scale));
+    doc.line(tx(g.p1.x), ty(g.p1.y), tx(g.p2.x), ty(g.p2.y));
+
+    if (op.type === 'window') {
+      doc.setDrawColor(2, 132, 199);
+      doc.setLineWidth(Math.max(0.5, wall.thickness * 0.4 * scale));
+      doc.line(tx(g.p1.x), ty(g.p1.y), tx(g.p2.x), ty(g.p2.y));
+    } else {
+      const hinge = op.flipHinge ? g.p2 : g.p1;
+      const openEnd = {
+        x: hinge.x + g.nx * op.width * op.swingDir,
+        y: hinge.y + g.ny * op.width * op.swingDir,
+      };
+      doc.setDrawColor(15, 23, 42);
+      doc.setLineWidth(0.45);
+      doc.line(tx(hinge.x), ty(hinge.y), tx(openEnd.x), ty(openEnd.y));
+    }
+  }
+
+  // Dimensions
+  doc.setDrawColor(2, 132, 199);
+  doc.setTextColor(2, 132, 199);
+  doc.setFontSize(8);
+  for (const d of plan.dimensions) {
+    const len = wallLength(d);
+    if (len < 1) continue;
+    const ux = (d.x2 - d.x1) / len;
+    const uy = (d.y2 - d.y1) / len;
+    const nx = -uy;
+    const ny = ux;
+    const ax = tx(d.x1 + nx * d.offset);
+    const ay = ty(d.y1 + ny * d.offset);
+    const bx = tx(d.x2 + nx * d.offset);
+    const by = ty(d.y2 + ny * d.offset);
+    doc.setLineWidth(0.25);
+    doc.line(ax, ay, bx, by);
+    doc.text(formatLength(len, plan.units), (ax + bx) / 2, (ay + by) / 2 - 1.5, { align: 'center' });
+  }
+
+  // Room areas & labels
+  doc.setTextColor(15, 23, 42);
+  doc.setFontSize(9);
+  for (const l of plan.labels) {
+    doc.text(l.text, tx(l.x), ty(l.y), { align: 'center' });
+  }
+  doc.setTextColor(3, 105, 161);
+  doc.setFontSize(8);
+  for (const r of rooms) {
+    doc.text(formatArea(r.areaSqM, plan.units), tx(r.centroid.x), ty(r.centroid.y + 220), { align: 'center' });
+  }
+
+  // Title block at bottom
+  const tbY = pageH - margin - 16;
+  doc.setDrawColor(30, 41, 59);
+  doc.setLineWidth(0.35);
+  doc.line(margin - 4, tbY, pageW - margin + 4, tbY);
+  doc.setTextColor(15, 23, 42);
+  doc.setFontSize(11);
+  doc.text(`PlanDraft CAD — ${plan.name}`, margin, tbY + 7);
+
+  const totalArea = rooms.reduce((acc, r) => acc + r.areaSqM, 0);
+  const scaleRatio = Math.round(1 / scale);
+  doc.setFontSize(9);
+  doc.setTextColor(71, 85, 105);
+  doc.text(
+    `Масштаб ~ 1:${scaleRatio}  |  Помещений: ${rooms.length}  |  Общая площадь: ${formatArea(totalArea, plan.units)}  |  Стен: ${plan.walls.length}`,
+    margin,
+    tbY + 13
+  );
+
+  const safeName = (plan.name || 'floor-plan').replace(/[^\wа-яА-ЯёЁ-]+/g, '_');
+  doc.save(`${safeName}.pdf`);
+}
+
+export async function importPdfAsUnderlay(file: File): Promise<UnderlayImage> {
+  const buf = await file.arrayBuffer();
+  const pdf = await pdfjsLib.getDocument({ data: buf }).promise;
+  const page = await pdf.getPage(1);
+  const viewport = page.getViewport({ scale: 2.0 });
+
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(viewport.width);
+  canvas.height = Math.round(viewport.height);
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('Canvas 2D context unavailable');
+
+  await page.render({ canvasContext: ctx, viewport }).promise;
+  const dataUrl = canvas.toDataURL('image/png');
+  const widthMm = 12000;
+  const heightMm = Math.round((canvas.height / Math.max(1, canvas.width)) * widthMm);
+
+  return {
+    dataUrl,
+    name: file.name,
+    x: widthMm / 2,
+    y: heightMm / 2,
+    widthMm,
+    heightMm,
+    opacity: 0.45,
+    visible: true,
+  };
+}

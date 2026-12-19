@@ -1,0 +1,137 @@
+export type UnitSystem = 'mm' | 'cm' | 'm' | 'ft';
+
+export type ToolType =
+  | 'select'
+  | 'wall'
+  | 'rect'
+  | 'door'
+  | 'window'
+  | 'dimension'
+  | 'text'
+  | 'furniture'
+  | 'calibrate'
+  | 'eraser';
+
+export type ViewMode = '2d' | 'split' | '3d';
+
+export interface Point {
+  x: number;
+  y: number;
+}
+
+export interface Wall {
+  id: string;
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  thickness: number; // mm
+  height: number; // mm
+}
+
+export interface Opening {
+  id: string;
+  wallId: string;
+  type: 'door' | 'window';
+  offset: number; // 0..1 along wall
+  width: number; // mm
+  height: number; // mm
+  sillHeight: number; // mm
+  swingDir: 1 | -1;
+  flipHinge?: boolean;
+}
+
+export type FurnitureSymbolType =
+  | 'bed_double'
+  | 'bed_single'
+  | 'sofa'
+  | 'armchair'
+  | 'table_rect'
+  | 'table_round'
+  | 'desk'
+  | 'chair'
+  | 'kitchen_sink'
+  | 'stove'
+  | 'fridge'
+  | 'toilet'
+  | 'bathtub'
+  | 'shower'
+  | 'bath_sink'
+  | 'wardrobe'
+  | 'washer';
+
+export interface FurnitureItem {
+  id: string;
+  symbol: FurnitureSymbolType;
+  label: string;
+  x: number;
+  y: number;
+  width: number; // mm
+  depth: number; // mm
+  height: number; // mm
+  rotation: number; // degrees
+}
+
+export interface DimensionLine {
+  id: string;
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  offset: number; // mm
+}
+
+export interface TextLabel {
+  id: string;
+  x: number;
+  y: number;
+  text: string;
+}
+
+export interface UnderlayImage {
+  dataUrl: string;
+  name: string;
+  x: number;
+  y: number;
+  widthMm: number;
+  heightMm: number;
+  opacity: number;
+  visible: boolean;
+}
+
+export interface LayerVisibility {
+  grid: boolean;
+  dimensions: boolean;
+  furniture: boolean;
+  labels: boolean;
+  underlay: boolean;
+  rooms: boolean;
+}
+
+export interface DetectedRoom {
+  id: string;
+  points: Point[];
+  areaSqM: number;
+  perimeterM: number;
+  centroid: Point;
+  label?: string;
+}
+
+export interface FloorPlanState {
+  name: string;
+  units: UnitSystem;
+  walls: Wall[];
+  openings: Opening[];
+  furniture: FurnitureItem[];
+  dimensions: DimensionLine[];
+  labels: TextLabel[];
+  underlay: UnderlayImage | null;
+}
+
+export type SelectionTarget =
+  | { kind: 'wall'; id: string }
+  | { kind: 'opening'; id: string }
+  | { kind: 'furniture'; id: string }
+  | { kind: 'dimension'; id: string }
+  | { kind: 'label'; id: string }
+  | null;

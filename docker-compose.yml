@@ -1,0 +1,9 @@
+services:
+  plandraft-cad:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: free-3d-planner
+    ports:
+      - "8080:80"
+    restart: unless-stopped
