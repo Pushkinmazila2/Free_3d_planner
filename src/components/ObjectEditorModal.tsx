@@ -736,10 +736,10 @@ export const ObjectEditorModal: React.FC<ObjectEditorModalProps> = ({
             {/* Assembly Mode Panel */}
             {editorMode === 'assembly' && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                <div style={{ display: 'flex', gap: 4 }}>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                   <select
                     className="select-ctrl"
-                    style={{ flex: 1 }}
+                    style={{ width: '100%' }}
                     value={catalogPickIdx}
                     onChange={(e) => setCatalogPickIdx(Number(e.target.value) || 0)}
                   >
@@ -752,6 +752,7 @@ export const ObjectEditorModal: React.FC<ObjectEditorModalProps> = ({
                   <button
                     type="button"
                     className="btn btn-accent"
+                    style={{ width: '100%', justifyContent: 'center' }}
                     onClick={() => {
                       const tpl = catalogItems[catalogPickIdx];
                       if (!tpl) return;

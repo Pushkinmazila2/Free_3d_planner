@@ -407,14 +407,16 @@ export function detectRooms(walls: Wall[]): DetectedRoom[] {
         const nextList = adj.get(nextNode);
         if (!nextList || nextList.length === 0) break;
 
-        // Pick next edge clockwise-next from incomingAngle (minimum positive turn)
+        // Pick next edge making the tightest clockwise turn in Y-down screen coords
+        // (largest delta in (0, 2π), falling back to U-turn 2π only for dead-ends)
         let chosen = nextList[0];
-        let bestDelta = Infinity;
+        let bestDelta = -1;
         for (const candidate of nextList) {
           let delta = candidate.angle - incomingAngle;
           while (delta <= 1e-6) delta += Math.PI * 2;
-          if (delta < bestDelta) {
-            bestDelta = delta;
+          const score = delta >= Math.PI * 2 - 1e-5 ? 0 : delta;
+          if (score > bestDelta) {
+            bestDelta = score;
             chosen = candidate;
           }
         }

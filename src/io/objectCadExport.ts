@@ -254,16 +254,43 @@ function renderBlueprintPage(
   });
 }
 
+function moduleSignature(m: ObjectBlueprintData): string {
+  const partsSig = m.parts
+    .map((p) => `${p.shape}:${Math.round(p.width)}x${Math.round(p.depth)}x${Math.round(p.height)}@${Math.round(p.offsetX)},${Math.round(p.offsetY)},${Math.round(p.offsetZ)}`)
+    .sort()
+    .join('|');
+  const holesSig = m.holes
+    .map((h) => `${h.axis}:${h.diameterMm}x${h.depthMm}@${Math.round(h.x)},${Math.round(h.y)},${Math.round(h.z)}`)
+    .sort()
+    .join('|');
+  return `${m.name}|${Math.round(m.width)}x${Math.round(m.depth)}x${Math.round(m.height)}|${partsSig}|${holesSig}`;
+}
+
 export function exportObjectToPdf(data: ObjectBlueprintData): void {
   const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a3' });
-  const extraModules = data.modules && data.modules.length > 1 ? data.modules : [];
-  const totalPages = 1 + extraModules.length;
+  const uniqueModules: Array<{ mod: ObjectBlueprintData; count: number }> = [];
+  if (data.modules && data.modules.length > 1) {
+    const bySig = new Map<string, { mod: ObjectBlueprintData; count: number }>();
+    for (const m of data.modules) {
+      const sig = moduleSignature(m);
+      const existing = bySig.get(sig);
+      if (existing) {
+        existing.count += 1;
+      } else {
+        const entry = { mod: m, count: 1 };
+        bySig.set(sig, entry);
+        uniqueModules.push(entry);
+      }
+    }
+  }
+  const totalPages = 1 + uniqueModules.length;
 
   renderBlueprintPage(doc, data, 1, totalPages);
 
-  extraModules.forEach((mod, idx) => {
+  uniqueModules.forEach(({ mod, count }, idx) => {
     doc.addPage('a3', 'landscape');
-    renderBlueprintPage(doc, mod, idx + 2, totalPages);
+    const pageMod = count > 1 ? { ...mod, name: `${mod.name} (×${count} шт.)` } : mod;
+    renderBlueprintPage(doc, pageMod, idx + 2, totalPages);
   });
 
   const safeName = (data.name || 'object-blueprint').replace(/[^\wа-яА-ЯёЁ-]+/g, '_');
