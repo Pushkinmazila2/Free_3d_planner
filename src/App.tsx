@@ -129,6 +129,7 @@ export function App() {
   const [snapGrid, setSnapGrid] = useState(true);
   const [snapEndpoints, setSnapEndpoints] = useState(true);
   const [orthoEnabled, setOrthoEnabled] = useState(true);
+  const [gostMode, setGostMode] = useState(false);
   const [gridSizeMm] = useState(100);
 
   const [zoom, setZoom] = useState(0.065);
@@ -682,6 +683,18 @@ export function App() {
           >
             <Compass size={14} /> Орто
           </button>
+          <button
+            className={`btn ${gostMode ? 'btn-active' : ''}`}
+            onClick={() => {
+              const next = !gostMode;
+              setGostMode(next);
+              setExportOptions((prev) => ({ ...prev, gostMode: next }));
+              notify(next ? 'Включён режим ГОСТ 21.501' : 'Режим ГОСТ выключен');
+            }}
+            title="Режим оформления чертежей по ГОСТ 21.501 (белый лист, штриховка стен, рамка и штамп)"
+          >
+            ГОСТ
+          </button>
           <button className="btn btn-icon" onClick={fitToView} title="Показать весь план">
             <Maximize2 size={14} />
           </button>
@@ -916,6 +929,7 @@ export function App() {
                 snapGrid={snapGrid}
                 snapEndpoints={snapEndpoints}
                 orthoEnabled={orthoEnabled}
+                gostMode={gostMode}
                 gridSizeMm={gridSizeMm}
                 zoom={zoom}
                 pan={pan}
@@ -2151,6 +2165,15 @@ export function App() {
                 <option value="pdf">PDF (векторный лист A3)</option>
               </select>
             </div>
+
+            <label className="layer-toggle" style={{ padding: '5px 8px', background: 'var(--bg-app)', borderRadius: 6, border: '1px solid var(--border-strong)' }}>
+              <span style={{ fontWeight: 600 }}>Оформление по ГОСТ 21.501 (рамка, штамп, засечки)</span>
+              <input
+                type="checkbox"
+                checked={Boolean(exportOptions.gostMode)}
+                onChange={(e) => setExportOptions((prev) => ({ ...prev, gostMode: e.target.checked }))}
+              />
+            </label>
 
             <div style={{ fontSize: 11, fontWeight: 700, textTransform: 'uppercase', color: 'var(--text-secondary)', marginTop: 4 }}>
               Элементы чертежа (снимите галку, чтобы скрыть)

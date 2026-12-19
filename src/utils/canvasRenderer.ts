@@ -32,6 +32,7 @@ export interface RenderOptions {
   clearanceRays?: ClearanceRay[];
   autoClearanceRays?: ClearanceRay[];
   theme: 'blueprint' | 'light';
+  gostMode?: boolean;
   underlayImgElement?: HTMLImageElement | null;
   draftWallStart?: Point | null;
   draftCursor?: Point | null;
@@ -250,6 +251,53 @@ function drawFurnitureSymbol(
   ctx.fillText(f.label, 0, 0, f.width * 0.9);
 
   ctx.restore();
+
+  // 14. GOST 21.1101 Sheet Border & Title Block (screen-space overlay)
+  if (gostMode && width > 360 && height > 200) {
+    ctx.save();
+    const padL = 22;
+    const pad = 10;
+    ctx.strokeStyle = '#0f172a';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(padL, pad, width - padL - pad, height - pad * 2);
+
+    // Title block (bottom-right)
+    const tbW = 290;
+    const tbH = 74;
+    const tbX = width - pad - tbW;
+    const tbY = height - pad - tbH;
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.94)';
+    ctx.fillRect(tbX, tbY, tbW, tbH);
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(tbX, tbY, tbW, tbH);
+
+    // Internal grid lines of GOST title block
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(tbX, tbY + 26);
+    ctx.lineTo(tbX + tbW, tbY + 26);
+    ctx.moveTo(tbX, tbY + 50);
+    ctx.lineTo(tbX + tbW, tbY + 50);
+    ctx.moveTo(tbX + 190, tbY + 26);
+    ctx.lineTo(tbX + 190, tbY + tbH);
+    ctx.stroke();
+
+    ctx.fillStyle = '#0f172a';
+    ctx.font = 'bold 12px sans-serif';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(plan.name, tbX + 8, tbY + 13, tbW - 16);
+
+    ctx.font = '11px sans-serif';
+    const totalArea = rooms.reduce((s, r) => s + r.areaSqM, 0);
+    ctx.fillText(`План этажа • S = ${totalArea.toFixed(2)} м²`, tbX + 8, tbY + 38, 176);
+    ctx.fillText(`ГОСТ 21.501-2018`, tbX + 8, tbY + 62, 176);
+
+    ctx.textAlign = 'center';
+    ctx.fillText(`М 1:${Math.max(10, Math.round(1 / zoom / 3.78))}`, tbX + 240, tbY + 38);
+    ctx.fillText(`Лист 1`, tbX + 240, tbY + 62);
+    ctx.restore();
+  }
 }
 
 export function renderFloorPlan2D(opts: RenderOptions) {
@@ -269,6 +317,7 @@ export function renderFloorPlan2D(opts: RenderOptions) {
     clearanceRays,
     autoClearanceRays,
     theme,
+    gostMode,
     underlayImgElement,
     draftWallStart,
     draftCursor,
@@ -279,7 +328,8 @@ export function renderFloorPlan2D(opts: RenderOptions) {
     snapIndicator,
   } = opts;
 
-  const isDark = theme === 'blueprint';
+  const effectiveTheme = gostMode ? 'light' : theme;
+  const isDark = effectiveTheme === 'blueprint';
   ctx.save();
   ctx.fillStyle = isDark ? '#070b14' : '#ffffff';
   ctx.fillRect(0, 0, width, height);
@@ -375,7 +425,7 @@ export function renderFloorPlan2D(opts: RenderOptions) {
   // 4. Furniture
   if (layers.furniture) {
     for (const f of plan.furniture) {
-      drawFurnitureSymbol(ctx, f, hasSel('furniture', f.id), theme);
+      drawFurnitureSymbol(ctx, f, hasSel('furniture', f.id), effectiveTheme);
     }
   }
 
@@ -383,28 +433,68 @@ export function renderFloorPlan2D(opts: RenderOptions) {
   ctx.lineCap = 'square';
   for (const w of plan.walls) {
     const isSelected = hasSel('wall', w.id);
-    ctx.strokeStyle = isSelected
-      ? '#38bdf8'
-      : isDark
-      ? '#e2e8f0'
-      : '#1e293b';
-    ctx.lineWidth = w.thickness;
-    ctx.beginPath();
-    ctx.moveTo(w.x1, w.y1);
-    ctx.lineTo(w.x2, w.y2);
-    ctx.stroke();
+    if (gostMode) {
+      const len = wallLength(w);
+      if (len < 1) continue;
+      const ux = (w.x2 - w.x1) / len;
+      const uy = (w.y2 - w.y1) / len;
+      const nx = (-uy * w.thickness) / 2;
+      const ny = (ux * w.thickness) / 2;
 
-    // Inner core line for CAD look
-    ctx.strokeStyle = isSelected
-      ? '#0284c7'
-      : isDark
-      ? '#64748b'
-      : '#475569';
-    ctx.lineWidth = Math.max(12, w.thickness * 0.14);
-    ctx.beginPath();
-    ctx.moveTo(w.x1, w.y1);
-    ctx.lineTo(w.x2, w.y2);
-    ctx.stroke();
+      // White fill + solid black outer contours + 45-deg hatching
+      ctx.save();
+      ctx.fillStyle = '#ffffff';
+      ctx.strokeStyle = isSelected ? '#0284c7' : '#0f172a';
+      ctx.lineWidth = Math.max(18, w.thickness * 0.12);
+      ctx.beginPath();
+      ctx.moveTo(w.x1 + nx, w.y1 + ny);
+      ctx.lineTo(w.x2 + nx, w.y2 + ny);
+      ctx.lineTo(w.x2 - nx, w.y2 - ny);
+      ctx.lineTo(w.x1 - nx, w.y1 - ny);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // 45-deg hatching inside wall
+      ctx.clip();
+      ctx.lineWidth = 10;
+      ctx.strokeStyle = isSelected ? '#0284c7' : '#475569';
+      const step = Math.max(120, w.thickness * 0.75);
+      ctx.beginPath();
+      for (let d = -w.thickness; d <= len + w.thickness; d += step) {
+        const ax = w.x1 + ux * d + nx;
+        const ay = w.y1 + uy * d + ny;
+        const bx = w.x1 + ux * (d - w.thickness) - nx;
+        const by = w.y1 + uy * (d - w.thickness) - ny;
+        ctx.moveTo(ax, ay);
+        ctx.lineTo(bx, by);
+      }
+      ctx.stroke();
+      ctx.restore();
+    } else {
+      ctx.strokeStyle = isSelected
+        ? '#38bdf8'
+        : isDark
+        ? '#e2e8f0'
+        : '#1e293b';
+      ctx.lineWidth = w.thickness;
+      ctx.beginPath();
+      ctx.moveTo(w.x1, w.y1);
+      ctx.lineTo(w.x2, w.y2);
+      ctx.stroke();
+
+      // Inner core line for CAD look
+      ctx.strokeStyle = isSelected
+        ? '#0284c7'
+        : isDark
+        ? '#64748b'
+        : '#475569';
+      ctx.lineWidth = Math.max(12, w.thickness * 0.14);
+      ctx.beginPath();
+      ctx.moveTo(w.x1, w.y1);
+      ctx.lineTo(w.x2, w.y2);
+      ctx.stroke();
+    }
   }
 
   // 6. Openings (Doors & Windows)
@@ -424,20 +514,38 @@ export function renderFloorPlan2D(opts: RenderOptions) {
     ctx.stroke();
 
     if (op.type === 'window') {
-      ctx.strokeStyle = isSelected ? '#38bdf8' : '#0ea5e9';
-      ctx.lineWidth = Math.max(40, wall.thickness * 0.4);
-      ctx.beginPath();
-      ctx.moveTo(g.p1.x, g.p1.y);
-      ctx.lineTo(g.p2.x, g.p2.y);
-      ctx.stroke();
+      if (gostMode) {
+        // GOST 21.501 window: 3 parallel glazing lines + jambs
+        ctx.strokeStyle = isSelected ? '#0284c7' : '#0f172a';
+        ctx.lineWidth = 14;
+        for (const off of [-wall.thickness * 0.28, 0, wall.thickness * 0.28]) {
+          ctx.beginPath();
+          ctx.moveTo(g.p1.x + g.nx * off, g.p1.y + g.ny * off);
+          ctx.lineTo(g.p2.x + g.nx * off, g.p2.y + g.ny * off);
+          ctx.stroke();
+        }
+        ctx.beginPath();
+        ctx.moveTo(g.p1.x - g.nx * wall.thickness * 0.45, g.p1.y - g.ny * wall.thickness * 0.45);
+        ctx.lineTo(g.p1.x + g.nx * wall.thickness * 0.45, g.p1.y + g.ny * wall.thickness * 0.45);
+        ctx.moveTo(g.p2.x - g.nx * wall.thickness * 0.45, g.p2.y - g.ny * wall.thickness * 0.45);
+        ctx.lineTo(g.p2.x + g.nx * wall.thickness * 0.45, g.p2.y + g.ny * wall.thickness * 0.45);
+        ctx.stroke();
+      } else {
+        ctx.strokeStyle = isSelected ? '#38bdf8' : '#0ea5e9';
+        ctx.lineWidth = Math.max(40, wall.thickness * 0.4);
+        ctx.beginPath();
+        ctx.moveTo(g.p1.x, g.p1.y);
+        ctx.lineTo(g.p2.x, g.p2.y);
+        ctx.stroke();
 
-      // Glazing centerline
-      ctx.strokeStyle = isDark ? '#e0f2fe' : '#ffffff';
-      ctx.lineWidth = 18;
-      ctx.beginPath();
-      ctx.moveTo(g.p1.x, g.p1.y);
-      ctx.lineTo(g.p2.x, g.p2.y);
-      ctx.stroke();
+        // Glazing centerline
+        ctx.strokeStyle = isDark ? '#e0f2fe' : '#ffffff';
+        ctx.lineWidth = 18;
+        ctx.beginPath();
+        ctx.moveTo(g.p1.x, g.p1.y);
+        ctx.lineTo(g.p2.x, g.p2.y);
+        ctx.stroke();
+      }
     } else {
       const hinge = op.flipHinge ? g.p2 : g.p1;
       const tip = op.flipHinge ? g.p1 : g.p2;
@@ -488,16 +596,16 @@ export function renderFloorPlan2D(opts: RenderOptions) {
       const bx = d.x2 + nx * d.offset;
       const by = d.y2 + ny * d.offset;
 
-      ctx.strokeStyle = isSelected ? '#f59e0b' : '#38bdf8';
-      ctx.lineWidth = 18;
+      ctx.strokeStyle = isSelected ? '#f59e0b' : gostMode ? '#0f172a' : '#38bdf8';
+      ctx.lineWidth = gostMode ? 12 : 18;
       ctx.beginPath();
       ctx.moveTo(ax, ay);
       ctx.lineTo(bx, by);
       ctx.stroke();
 
       // Extension lines
-      ctx.lineWidth = 12;
-      ctx.setLineDash([40, 40]);
+      ctx.lineWidth = 10;
+      if (!gostMode) ctx.setLineDash([40, 40]);
       ctx.beginPath();
       ctx.moveTo(d.x1, d.y1);
       ctx.lineTo(ax, ay);
@@ -506,21 +614,27 @@ export function renderFloorPlan2D(opts: RenderOptions) {
       ctx.stroke();
       ctx.setLineDash([]);
 
-      // Ticks
-      ctx.lineWidth = 24;
+      // Ticks (45-deg architectural slash in GOST mode)
+      ctx.lineWidth = gostMode ? 26 : 24;
+      const tickX = gostMode ? (ux + nx) * 55 : nx * 70;
+      const tickY = gostMode ? (uy + ny) * 55 : ny * 70;
       ctx.beginPath();
-      ctx.moveTo(ax - nx * 70, ay - ny * 70);
-      ctx.lineTo(ax + nx * 70, ay + ny * 70);
-      ctx.moveTo(bx - nx * 70, by - ny * 70);
-      ctx.lineTo(bx + nx * 70, by + ny * 70);
+      ctx.moveTo(ax - tickX, ay - tickY);
+      ctx.lineTo(ax + tickX, ay + tickY);
+      ctx.moveTo(bx - tickX, by - tickY);
+      ctx.lineTo(bx + tickX, by + tickY);
       ctx.stroke();
 
       // Text
-      ctx.fillStyle = isSelected ? '#f59e0b' : isDark ? '#7dd3fc' : '#0284c7';
-      ctx.font = '600 170px Inter, sans-serif';
+      ctx.fillStyle = isSelected ? '#f59e0b' : gostMode ? '#0f172a' : isDark ? '#7dd3fc' : '#0284c7';
+      ctx.font = gostMode ? '600 170px sans-serif' : '600 170px Inter, sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'bottom';
-      ctx.fillText(formatLength(len, plan.units), (ax + bx) / 2, (ay + by) / 2 - 45);
+      ctx.fillText(
+        gostMode ? String(Math.round(len)) : formatLength(len, plan.units),
+        (ax + bx) / 2,
+        (ay + by) / 2 - 45
+      );
     }
   }
 
@@ -881,4 +995,51 @@ export function renderFloorPlan2D(opts: RenderOptions) {
   }
 
   ctx.restore();
+
+  // 14. GOST 21.1101 Sheet Border & Title Block (screen-space overlay)
+  if (gostMode && width > 360 && height > 200) {
+    ctx.save();
+    const padL = 22;
+    const pad = 10;
+    ctx.strokeStyle = '#0f172a';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(padL, pad, width - padL - pad, height - pad * 2);
+
+    // Title block (bottom-right)
+    const tbW = 290;
+    const tbH = 74;
+    const tbX = width - pad - tbW;
+    const tbY = height - pad - tbH;
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.94)';
+    ctx.fillRect(tbX, tbY, tbW, tbH);
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(tbX, tbY, tbW, tbH);
+
+    // Internal grid lines of GOST title block
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(tbX, tbY + 26);
+    ctx.lineTo(tbX + tbW, tbY + 26);
+    ctx.moveTo(tbX, tbY + 50);
+    ctx.lineTo(tbX + tbW, tbY + 50);
+    ctx.moveTo(tbX + 190, tbY + 26);
+    ctx.lineTo(tbX + 190, tbY + tbH);
+    ctx.stroke();
+
+    ctx.fillStyle = '#0f172a';
+    ctx.font = 'bold 12px sans-serif';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(plan.name, tbX + 8, tbY + 13, tbW - 16);
+
+    ctx.font = '11px sans-serif';
+    const totalArea = rooms.reduce((s, r) => s + r.areaSqM, 0);
+    ctx.fillText(`План этажа • S = ${totalArea.toFixed(2)} м²`, tbX + 8, tbY + 38, 176);
+    ctx.fillText(`ГОСТ 21.501-2018`, tbX + 8, tbY + 62, 176);
+
+    ctx.textAlign = 'center';
+    ctx.fillText(`М 1:${Math.max(10, Math.round(1 / zoom / 3.78))}`, tbX + 240, tbY + 38);
+    ctx.fillText(`Лист 1`, tbX + 240, tbY + 62);
+    ctx.restore();
+  }
 }

@@ -70,7 +70,8 @@ export async function exportToPng(
     },
     selection: [],
     clearanceRays: autoRays,
-    theme,
+    theme: options.gostMode ? 'light' : theme,
+    gostMode: options.gostMode,
   });
 
   // Title stamp at bottom-left

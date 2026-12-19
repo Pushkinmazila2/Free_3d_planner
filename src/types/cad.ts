@@ -213,6 +213,7 @@ export interface ExportOptions {
   showWallLengths: boolean;
   showFurnitureClearances: boolean;
   showOpeningDistances: boolean;
+  gostMode?: boolean;
 }
 
 export const DEFAULT_EXPORT_OPTIONS: ExportOptions = {
@@ -226,4 +227,5 @@ export const DEFAULT_EXPORT_OPTIONS: ExportOptions = {
   showWallLengths: true,
   showFurnitureClearances: false,
   showOpeningDistances: true,
+  gostMode: false,
 };

@@ -170,24 +170,53 @@ export function exportToPdf(
     }
   }
 
-  // Title block at bottom
-  const tbY = pageH - margin - 16;
-  doc.setDrawColor(30, 41, 59);
-  doc.setLineWidth(0.35);
-  doc.line(margin - 4, tbY, pageW - margin + 4, tbY);
-  doc.setTextColor(15, 23, 42);
-  doc.setFontSize(11);
-  doc.text(`PlanDraft CAD — ${plan.name}`, margin, tbY + 7);
-
+  // Title block at bottom (GOST 21.1101 style when gostMode is enabled)
   const totalArea = rooms.reduce((acc, r) => acc + r.areaSqM, 0);
   const scaleRatio = Math.round(1 / scale);
-  doc.setFontSize(9);
-  doc.setTextColor(71, 85, 105);
-  doc.text(
-    `Масштаб ~ 1:${scaleRatio}  |  Помещений: ${rooms.length}  |  Общая площадь: ${formatArea(totalArea, plan.units)}  |  Стен: ${plan.walls.length}`,
-    margin,
-    tbY + 13
-  );
+
+  if (options.gostMode) {
+    // Outer binding frame (20mm left, 5mm other sides)
+    doc.setDrawColor(15, 23, 42);
+    doc.setLineWidth(0.6);
+    doc.rect(20, 5, pageW - 25, pageH - 10);
+
+    // GOST 21.1101 main title block (185 x 55 mm at bottom-right)
+    const tbW = 185;
+    const tbH = 38;
+    const tbX = pageW - 5 - tbW;
+    const tbY = pageH - 5 - tbH;
+    doc.setFillColor(255, 255, 255);
+    doc.rect(tbX, tbY, tbW, tbH, 'FD');
+    doc.setLineWidth(0.35);
+    doc.line(tbX, tbY + 14, tbX + tbW, tbY + 14);
+    doc.line(tbX, tbY + 26, tbX + tbW, tbY + 26);
+    doc.line(tbX + 125, tbY + 14, tbX + 125, tbY + tbH);
+
+    doc.setTextColor(15, 23, 42);
+    doc.setFontSize(11);
+    doc.text(plan.name, tbX + 5, tbY + 9);
+    doc.setFontSize(9);
+    doc.text(`План этажа • Помещений: ${rooms.length} • S = ${formatArea(totalArea, plan.units)}`, tbX + 5, tbY + 21);
+    doc.text(`ГОСТ 21.501-2018`, tbX + 5, tbY + 33);
+    doc.text(`М 1:${scaleRatio}`, tbX + 155, tbY + 21, { align: 'center' });
+    doc.text(`Лист 1`, tbX + 155, tbY + 33, { align: 'center' });
+  } else {
+    const tbY = pageH - margin - 16;
+    doc.setDrawColor(30, 41, 59);
+    doc.setLineWidth(0.35);
+    doc.line(margin - 4, tbY, pageW - margin + 4, tbY);
+    doc.setTextColor(15, 23, 42);
+    doc.setFontSize(11);
+    doc.text(`PlanDraft CAD — ${plan.name}`, margin, tbY + 7);
+
+    doc.setFontSize(9);
+    doc.setTextColor(71, 85, 105);
+    doc.text(
+      `Масштаб ~ 1:${scaleRatio}  |  Помещений: ${rooms.length}  |  Общая площадь: ${formatArea(totalArea, plan.units)}  |  Стен: ${plan.walls.length}`,
+      margin,
+      tbY + 13
+    );
+  }
 
   const safeName = (plan.name || 'floor-plan').replace(/[^\wа-яА-ЯёЁ-]+/g, '_');
   doc.save(`${safeName}.pdf`);

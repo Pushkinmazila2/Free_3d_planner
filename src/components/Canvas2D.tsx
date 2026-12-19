@@ -39,6 +39,7 @@ interface Canvas2DProps {
   snapGrid: boolean;
   snapEndpoints: boolean;
   orthoEnabled: boolean;
+  gostMode?: boolean;
   gridSizeMm: number;
   zoom: number;
   pan: Point;
@@ -60,6 +61,7 @@ export const Canvas2D: React.FC<Canvas2DProps> = ({
   snapGrid,
   snapEndpoints,
   orthoEnabled,
+  gostMode,
   gridSizeMm,
   zoom,
   pan,
@@ -255,6 +257,7 @@ export const Canvas2D: React.FC<Canvas2DProps> = ({
         clearanceRays,
         autoClearanceRays,
         theme: 'blueprint',
+        gostMode,
         underlayImgElement: underlayImgRef.current,
         draftWallStart,
         draftCursor: cursorWorld,
@@ -289,6 +292,7 @@ export const Canvas2D: React.FC<Canvas2DProps> = ({
     cursorWorld,
     snapInfo,
     underlayReady,
+    gostMode,
   ]);
 
   const screenToWorld = (clientX: number, clientY: number): Point => {
