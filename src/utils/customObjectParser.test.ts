@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { EXTERNAL_AI_OBJECT_PROMPT, parseCustomObjectJson } from './customObjectParser';
+import { EXTERNAL_AI_OBJECT_PROMPT, formatPrice, parseCustomObjectJson } from './customObjectParser';
 
 describe('customObjectParser', () => {
   it('contains clear English instructions for external AI', () => {
@@ -19,5 +19,25 @@ describe('customObjectParser', () => {
     expect(items[0].height).toBe(450);
     expect(items[0].symbol).toBe('custom_round');
     expect(items[0].color).toBe('#a8a29e');
+  });
+
+  it('parses compound multi-part objects with elevations and price', () => {
+    const raw = JSON.stringify({
+      name: 'Kitchen Island Set',
+      price: 89500,
+      currency: 'RUB',
+      parts: [
+        { shape: 'rect', offsetX: 0, offsetY: 0, offsetZ: 0, widthMm: 2000, depthMm: 900, heightMm: 850, color: '#334155' },
+        { shape: 'round', offsetX: -600, offsetY: 200, offsetZ: 850, widthMm: 450, depthMm: 450, heightMm: 300, color: '#94a3b8' },
+      ],
+    });
+    const items = parseCustomObjectJson(raw);
+    expect(items).toHaveLength(1);
+    expect(items[0].parts).toHaveLength(2);
+    expect(items[0].width).toBe(2000);
+    expect(items[0].height).toBe(1150);
+    expect(items[0].price).toBe(89500);
+    expect(items[0].currency).toBe('RUB');
+    expect(formatPrice(items[0].price, items[0].currency)).toContain('₽');
   });
 });

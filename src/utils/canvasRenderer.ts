@@ -73,7 +73,33 @@ function drawFurnitureSymbol(
   ctx.strokeStyle = stroke;
   ctx.lineWidth = isSelected ? 32 : 20;
 
-  if (f.symbol === 'table_round' || f.symbol === 'custom_round') {
+  if (f.parts && f.parts.length > 0) {
+    const sorted = [...f.parts].sort((a, b) => a.offsetZ - b.offsetZ);
+    for (const part of sorted) {
+      ctx.save();
+      ctx.translate(part.offsetX, part.offsetY);
+      if (part.rotation) ctx.rotate((part.rotation * Math.PI) / 180);
+      ctx.fillStyle = isSelected
+        ? 'rgba(56, 189, 248, 0.25)'
+        : part.color
+        ? `${part.color}cc`
+        : fill;
+      ctx.strokeStyle = stroke;
+      ctx.lineWidth = isSelected ? 28 : 16;
+      if (part.shape === 'round') {
+        ctx.beginPath();
+        ctx.ellipse(0, 0, part.width / 2, part.depth / 2, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      } else {
+        ctx.beginPath();
+        ctx.roundRect(-part.width / 2, -part.depth / 2, part.width, part.depth, 24);
+        ctx.fill();
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+  } else if (f.symbol === 'table_round' || f.symbol === 'custom_round') {
     ctx.beginPath();
     ctx.ellipse(0, 0, hw, hd, 0, 0, Math.PI * 2);
     ctx.fill();

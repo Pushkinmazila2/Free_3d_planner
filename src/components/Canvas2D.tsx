@@ -93,6 +93,7 @@ export const Canvas2D: React.FC<Canvas2DProps> = ({
     targetId?: string;
     origWall?: { x1: number; y1: number; x2: number; y2: number };
     origPos?: Point;
+    linkedEndpoints?: Array<{ wallId: string; end: '1' | '2' }>;
   }>({ mode: null, startScreen: { x: 0, y: 0 }, startWorld: { x: 0, y: 0 }, startPan: { x: 0, y: 0 } });
 
   // Load underlay HTMLImageElement when dataUrl changes
@@ -363,10 +364,34 @@ export const Canvas2D: React.FC<Canvas2DProps> = ({
         const w = plan.walls.find((x) => x.id === hit.id);
         if (!w) return;
         const epTol = Math.max(220, 16 / zoom);
+        const collectLinked = (corner: Point) => {
+          const linked: Array<{ wallId: string; end: '1' | '2' }> = [];
+          for (const ow of plan.walls) {
+            if (dist(corner, { x: ow.x1, y: ow.y1 }) <= 60) linked.push({ wallId: ow.id, end: '1' });
+            if (dist(corner, { x: ow.x2, y: ow.y2 }) <= 60) linked.push({ wallId: ow.id, end: '2' });
+          }
+          return linked;
+        };
         if (dist(rawWorld, { x: w.x1, y: w.y1 }) <= epTol) {
-          dragRef.current = { mode: 'move_wall_ep1', startScreen: { x: e.clientX, y: e.clientY }, startWorld: rawWorld, startPan: pan, targetId: w.id, origWall: { ...w } };
+          dragRef.current = {
+            mode: 'move_wall_ep1',
+            startScreen: { x: e.clientX, y: e.clientY },
+            startWorld: rawWorld,
+            startPan: pan,
+            targetId: w.id,
+            origWall: { ...w },
+            linkedEndpoints: collectLinked({ x: w.x1, y: w.y1 }),
+          };
         } else if (dist(rawWorld, { x: w.x2, y: w.y2 }) <= epTol) {
-          dragRef.current = { mode: 'move_wall_ep2', startScreen: { x: e.clientX, y: e.clientY }, startWorld: rawWorld, startPan: pan, targetId: w.id, origWall: { ...w } };
+          dragRef.current = {
+            mode: 'move_wall_ep2',
+            startScreen: { x: e.clientX, y: e.clientY },
+            startWorld: rawWorld,
+            startPan: pan,
+            targetId: w.id,
+            origWall: { ...w },
+            linkedEndpoints: collectLinked({ x: w.x2, y: w.y2 }),
+          };
         } else {
           dragRef.current = { mode: 'move_wall', startScreen: { x: e.clientX, y: e.clientY }, startWorld: rawWorld, startPan: pan, targetId: w.id, origWall: { ...w } };
         }
@@ -513,6 +538,9 @@ export const Canvas2D: React.FC<Canvas2DProps> = ({
             height: selectedFurnitureTemplate.height,
             rotation: 0,
             color: selectedFurnitureTemplate.color,
+            parts: selectedFurnitureTemplate.parts,
+            price: selectedFurnitureTemplate.price,
+            currency: selectedFurnitureTemplate.currency,
           },
         ],
       }));
@@ -617,19 +645,37 @@ export const Canvas2D: React.FC<Canvas2DProps> = ({
         }),
         false
       );
-    } else if (drag.mode === 'move_wall_ep1') {
+    } else if (drag.mode === 'move_wall_ep1' || drag.mode === 'move_wall_ep2') {
+      const linked = drag.linkedEndpoints && drag.linkedEndpoints.length > 0
+        ? drag.linkedEndpoints
+        : [{ wallId: drag.targetId, end: drag.mode === 'move_wall_ep1' ? ('1' as const) : ('2' as const) }];
+      const linkedWallIds = new Set(linked.map((l) => l.wallId));
+      const nonLinkedWalls = plan.walls.filter((w) => !linkedWallIds.has(w.id));
+      const cornerSnap = snapPoint(rawWorld, nonLinkedWalls, {
+        snapGrid,
+        gridSizeMm,
+        snapEndpoints,
+        endpointRadiusMm: Math.max(180, 14 / zoom),
+      });
+      const pt = cornerSnap.point;
+      setCursorWorld(pt);
+      setSnapInfo({ point: pt, kind: cornerSnap.snappedTo, guides: cornerSnap.guides });
+
       onChangePlan(
         (prev) => ({
           ...prev,
-          walls: prev.walls.map((w) => (w.id === drag.targetId ? { ...w, x1: snapped.point.x, y1: snapped.point.y } : w)),
-        }),
-        false
-      );
-    } else if (drag.mode === 'move_wall_ep2') {
-      onChangePlan(
-        (prev) => ({
-          ...prev,
-          walls: prev.walls.map((w) => (w.id === drag.targetId ? { ...w, x2: snapped.point.x, y2: snapped.point.y } : w)),
+          walls: prev.walls.map((w) => {
+            const match1 = linked.some((l) => l.wallId === w.id && l.end === '1');
+            const match2 = linked.some((l) => l.wallId === w.id && l.end === '2');
+            if (!match1 && !match2) return w;
+            return {
+              ...w,
+              x1: match1 ? pt.x : w.x1,
+              y1: match1 ? pt.y : w.y1,
+              x2: match2 ? pt.x : w.x2,
+              y2: match2 ? pt.y : w.y2,
+            };
+          }),
         }),
         false
       );

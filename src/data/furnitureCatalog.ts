@@ -1,4 +1,4 @@
-import { FurnitureSymbolType } from '../types/cad';
+import { FurnitureSymbolType, ObjectPart } from '../types/cad';
 
 export interface FurnitureCatalogEntry {
   symbol: FurnitureSymbolType;
@@ -8,6 +8,9 @@ export interface FurnitureCatalogEntry {
   depth: number; // mm
   height: number; // mm
   color?: string;
+  parts?: ObjectPart[];
+  price?: number;
+  currency?: string;
 }
 
 export const FURNITURE_CATALOG: FurnitureCatalogEntry[] = [

@@ -213,22 +213,47 @@ export const Preview3D: React.FC<Preview3DProps> = ({ plan, rooms }) => {
 
     // Furniture
     for (const f of plan.furniture) {
-      const wM = f.width / 1000;
-      const dM = f.depth / 1000;
-      const hM = f.height / 1000;
-      const geo =
-        f.symbol === 'table_round' || f.symbol === 'custom_round'
-          ? new THREE.CylinderGeometry(wM / 2, wM / 2, hM, 24)
-          : new THREE.BoxGeometry(wM, hM, dM);
-      const mat = f.color
-        ? new THREE.MeshStandardMaterial({ color: f.color, roughness: 0.75 })
-        : furnMat;
-      const mesh = new THREE.Mesh(geo, mat);
-      mesh.position.set(f.x / 1000, hM / 2, f.y / 1000);
-      mesh.rotation.y = -(f.rotation * Math.PI) / 180;
-      mesh.castShadow = true;
-      mesh.receiveShadow = true;
-      group.add(mesh);
+      if (f.parts && f.parts.length > 0) {
+        const furnGroup = new THREE.Group();
+        furnGroup.position.set(f.x / 1000, 0, f.y / 1000);
+        furnGroup.rotation.y = -(f.rotation * Math.PI) / 180;
+        for (const p of f.parts) {
+          const pw = p.width / 1000;
+          const pd = p.depth / 1000;
+          const ph = p.height / 1000;
+          const geo =
+            p.shape === 'round'
+              ? new THREE.CylinderGeometry(pw / 2, pw / 2, ph, 24)
+              : new THREE.BoxGeometry(pw, ph, pd);
+          const mat = p.color || f.color
+            ? new THREE.MeshStandardMaterial({ color: p.color || f.color, roughness: 0.75 })
+            : furnMat;
+          const mesh = new THREE.Mesh(geo, mat);
+          mesh.position.set(p.offsetX / 1000, (p.offsetZ + p.height / 2) / 1000, p.offsetY / 1000);
+          if (p.rotation) mesh.rotation.y = -(p.rotation * Math.PI) / 180;
+          mesh.castShadow = true;
+          mesh.receiveShadow = true;
+          furnGroup.add(mesh);
+        }
+        group.add(furnGroup);
+      } else {
+        const wM = f.width / 1000;
+        const dM = f.depth / 1000;
+        const hM = f.height / 1000;
+        const geo =
+          f.symbol === 'table_round' || f.symbol === 'custom_round'
+            ? new THREE.CylinderGeometry(wM / 2, wM / 2, hM, 24)
+            : new THREE.BoxGeometry(wM, hM, dM);
+        const mat = f.color
+          ? new THREE.MeshStandardMaterial({ color: f.color, roughness: 0.75 })
+          : furnMat;
+        const mesh = new THREE.Mesh(geo, mat);
+        mesh.position.set(f.x / 1000, hM / 2, f.y / 1000);
+        mesh.rotation.y = -(f.rotation * Math.PI) / 180;
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+        group.add(mesh);
+      }
     }
   }, [plan, rooms]);
 

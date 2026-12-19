@@ -41,6 +41,7 @@ import { SAMPLE_APARTMENT } from './data/sampleApartment';
 import { FURNITURE_CATALOG, FurnitureCatalogEntry } from './data/furnitureCatalog';
 import {
   EXTERNAL_AI_OBJECT_PROMPT,
+  formatPrice,
   parseCustomObjectJson,
   ParsedCustomObject,
 } from './utils/customObjectParser';
@@ -686,7 +687,13 @@ export function App() {
                         <span className="furn-card-name">{item.label}</span>
                         <span className="furn-card-size">
                           {item.width / 10}×{item.depth / 10} см
+                          {item.parts && item.parts.length > 1 ? ` • ${item.parts.length} ч.` : ''}
                         </span>
+                        {item.price !== undefined && (
+                          <span style={{ fontSize: 10, color: 'var(--success)', fontWeight: 600 }}>
+                            {formatPrice(item.price, item.currency)}
+                          </span>
+                        )}
                       </button>
                     ))}
                   </div>
@@ -1014,6 +1021,35 @@ export function App() {
                     }}
                   />
                 </div>
+                <div className="field-row">
+                  <label>Цена ({selectedFurniture.currency || '₽'})</label>
+                  <input
+                    className="field-input"
+                    type="number"
+                    step={100}
+                    min={0}
+                    placeholder="—"
+                    value={selectedFurniture.price ?? ''}
+                    onChange={(e) => {
+                      const raw = e.target.value;
+                      const val = raw === '' ? undefined : Math.max(0, Number(raw) || 0);
+                      updatePlan((p) => ({
+                        ...p,
+                        furniture: p.furniture.map((f) =>
+                          f.id === selectedFurniture.id ? { ...f, price: val } : f
+                        ),
+                      }));
+                    }}
+                  />
+                </div>
+                {selectedFurniture.parts && selectedFurniture.parts.length > 0 && (
+                  <div className="field-row">
+                    <label>Состав</label>
+                    <span className="mono" style={{ fontSize: 11, color: 'var(--accent)' }}>
+                      {selectedFurniture.parts.length} эл. (разные высоты/формы)
+                    </span>
+                  </div>
+                )}
               </>
             )}
 
@@ -1287,10 +1323,23 @@ export function App() {
                                   </label>
                                   <span className="mono" style={{ color: 'var(--text-muted)', fontSize: 11 }}>
                                     {item.width / 10}×{item.depth / 10} см
+                                    {item.price !== undefined ? ` • ${formatPrice(item.price, item.currency)}` : ''}
                                   </span>
                                 </div>
                               );
                             })}
+                            {(() => {
+                              const roomTotal = items.reduce((s, i) => s + (i.price ?? 0), 0);
+                              if (roomTotal <= 0) return null;
+                              return (
+                                <div style={{ display: 'flex', justifyContent: 'space-between', padding: '4px 7px 2px', fontSize: 11, borderTop: '1px solid var(--border-subtle)', marginTop: 2 }}>
+                                  <span style={{ color: 'var(--text-secondary)' }}>Смета комнаты:</span>
+                                  <span className="mono" style={{ color: 'var(--success)', fontWeight: 600 }}>
+                                    {formatPrice(roomTotal, items.find((i) => i.currency)?.currency)}
+                                  </span>
+                                </div>
+                              );
+                            })()}
                           </>
                         )}
                       </div>

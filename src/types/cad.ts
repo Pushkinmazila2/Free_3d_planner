@@ -62,6 +62,18 @@ export type FurnitureSymbolType =
   | 'custom_rect'
   | 'custom_round';
 
+export interface ObjectPart {
+  shape: 'rect' | 'round';
+  offsetX: number; // mm relative to object center
+  offsetY: number; // mm relative to object center
+  offsetZ: number; // mm height from floor
+  width: number; // mm
+  depth: number; // mm
+  height: number; // mm
+  rotation?: number; // degrees
+  color?: string;
+}
+
 export interface FurnitureItem {
   id: string;
   symbol: FurnitureSymbolType;
@@ -73,6 +85,9 @@ export interface FurnitureItem {
   height: number; // mm
   rotation: number; // degrees
   color?: string;
+  parts?: ObjectPart[];
+  price?: number;
+  currency?: string;
 }
 
 export interface DimensionLine {
