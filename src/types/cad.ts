@@ -96,6 +96,7 @@ export type FurnitureSymbolType =
   | 'custom_round';
 
 export interface ObjectPart {
+  label?: string;
   shape: 'rect' | 'round';
   offsetX: number; // mm relative to object center
   offsetY: number; // mm relative to object center

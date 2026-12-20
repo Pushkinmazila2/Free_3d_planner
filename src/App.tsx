@@ -2173,7 +2173,7 @@ export function App() {
                       kind: 'object',
                       symbol: selectedFurniture.symbol,
                       label: selectedFurniture.label,
-                      category: 'Кухня',
+                      category: allCatalogItems.find((c) => c.label === selectedFurniture.label)?.category || 'Мои объекты',
                       width: selectedFurniture.width,
                       depth: selectedFurniture.depth,
                       height: selectedFurniture.height,

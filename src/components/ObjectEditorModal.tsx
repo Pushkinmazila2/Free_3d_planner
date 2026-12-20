@@ -1208,6 +1208,20 @@ export const ObjectEditorModal: React.FC<ObjectEditorModalProps> = ({
                     )}
 
                     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
+                      <label style={{ display: 'flex', flexDirection: 'column', gap: 2, fontSize: 11, gridColumn: '1 / -1' }}>
+                        <span style={{ color: 'var(--text-muted)' }}>Название модуля</span>
+                        <input
+                          className="field-input"
+                          style={{ width: '100%', height: 24 }}
+                          value={assemblyModules[selectedAsmIdx].label}
+                          onChange={(e) => {
+                            const v = e.target.value;
+                            setAssemblyModules((prev) =>
+                              prev.map((m, i) => (i === selectedAsmIdx ? { ...m, label: v } : m))
+                            );
+                          }}
+                        />
+                      </label>
                       {([
                         ['x', 'X (мм)'],
                         ['y', 'Y (мм)'],
@@ -1231,6 +1245,45 @@ export const ObjectEditorModal: React.FC<ObjectEditorModalProps> = ({
                           />
                         </label>
                       ))}
+                    </div>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                      <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11 }}>
+                        <span style={{ color: 'var(--text-muted)' }}>Цвет модуля:</span>
+                        <input
+                          type="color"
+                          value={assemblyModules[selectedAsmIdx].parts[0]?.color || '#cbd5e1'}
+                          onChange={(e) => {
+                            const hex = e.target.value;
+                            setAssemblyModules((prev) =>
+                              prev.map((m, i) =>
+                                i === selectedAsmIdx
+                                  ? { ...m, parts: m.parts.map((p) => ({ ...p, color: hex })) }
+                                  : m
+                              )
+                            );
+                          }}
+                        />
+                      </label>
+                      <button
+                        type="button"
+                        className="btn"
+                        style={{ height: 24, fontSize: 11 }}
+                        title="Открыть детали и отверстия этого модуля для детального редактирования"
+                        onClick={() => {
+                          const mod = assemblyModules[selectedAsmIdx];
+                          if (!mod) return;
+                          setEditorMode('single');
+                          setName(mod.label);
+                          setPrice(mod.price !== undefined ? String(mod.price) : '');
+                          setParts(mod.parts);
+                          setHoles(mod.holes);
+                          setSelectedPartIdx(0);
+                          setSelectedHoleIdx(0);
+                          setTab('parts');
+                        }}
+                      >
+                        <Wrench size={11} /> Детали и отверстия ({assemblyModules[selectedAsmIdx].parts.length})
+                      </button>
                     </div>
                   </div>
                 )}
@@ -1311,7 +1364,7 @@ export const ObjectEditorModal: React.FC<ObjectEditorModalProps> = ({
                       className={`room-item-btn ${idx === selectedPartIdx ? 'active' : ''}`}
                       onClick={() => setSelectedPartIdx(idx)}
                     >
-                      <span>Деталь {idx + 1} ({pt.shape === 'round' ? 'Цилиндр' : 'Плита'})</span>
+                      <span>{pt.label || `Деталь ${idx + 1}`} ({pt.shape === 'round' ? 'Цилиндр' : 'Плита'})</span>
                       <span className="mono" style={{ color: 'var(--text-muted)' }}>
                         {pt.width}×{pt.depth}×{pt.height}
                       </span>
@@ -1321,6 +1374,18 @@ export const ObjectEditorModal: React.FC<ObjectEditorModalProps> = ({
 
                 {activePart && (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 6, borderTop: '1px solid var(--border-subtle)', paddingTop: 8 }}>
+                    <div className="field-row">
+                      <label>Название детали</label>
+                      <input
+                        className="field-input"
+                        placeholder={activePart.shape === 'round' ? 'Цилиндр' : 'Плита'}
+                        value={activePart.label ?? ''}
+                        onChange={(e) => {
+                          const v = e.target.value;
+                          setParts((prev) => prev.map((p, i) => (i === selectedPartIdx ? { ...p, label: v } : p)));
+                        }}
+                      />
+                    </div>
                     <div className="field-row">
                       <label>Форма</label>
                       <select
