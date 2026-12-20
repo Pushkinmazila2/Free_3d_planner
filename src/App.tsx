@@ -20,6 +20,7 @@ import {
   Magnet,
   Maximize2,
   MousePointer,
+  Pencil,
   PenTool,
   Plug,
   Plus,
@@ -40,11 +41,13 @@ import {
 } from 'lucide-react';
 import {
   DEFAULT_EXPORT_OPTIONS,
+  DetectedRoom,
   DimensionLine,
   ElectricalNode,
   ExportOptions,
   FloorLevel,
   FloorPlanState,
+  Point,
   FurnitureItem,
   LayerVisibility,
   LedStrip,
@@ -243,6 +246,7 @@ export function App() {
   const [customCategory, setCustomCategory] = useState<string>('auto');
   const [customJsonError, setCustomJsonError] = useState<string | null>(null);
   const [roomCheckedIds, setRoomCheckedIds] = useState<string[]>([]);
+  const [renamingRoomId, setRenamingRoomId] = useState<string | null>(null);
   const [bulkScaleW, setBulkScaleW] = useState<string>('');
   const [bulkScaleD, setBulkScaleD] = useState<string>('');
 
@@ -1000,6 +1004,55 @@ export function App() {
     } catch (err) {
       notify(err instanceof Error ? err.message : 'Ошибка записи в Git-базу');
     }
+  };
+
+  const findPointInsideRoom = (room: DetectedRoom): Point => {
+    if (pointInPolygon(room.centroid, room.points)) {
+      return { x: Math.round(room.centroid.x), y: Math.round(room.centroid.y) };
+    }
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (const pt of room.points) {
+      minX = Math.min(minX, pt.x);
+      minY = Math.min(minY, pt.y);
+      maxX = Math.max(maxX, pt.x);
+      maxY = Math.max(maxY, pt.y);
+    }
+    for (let gx = 1; gx <= 6; gx++) {
+      for (let gy = 1; gy <= 6; gy++) {
+        const probe = {
+          x: Math.round(minX + ((maxX - minX) * gx) / 7),
+          y: Math.round(minY + ((maxY - minY) * gy) / 7),
+        };
+        if (pointInPolygon(probe, room.points)) return probe;
+      }
+    }
+    return { x: Math.round(room.centroid.x), y: Math.round(room.centroid.y) };
+  };
+
+  const renameRoom = (room: DetectedRoom, nextText: string) => {
+    updatePlan((p) => {
+      const existing = p.labels.find((l) => pointInPolygon({ x: l.x, y: l.y }, room.points));
+      if (existing) {
+        return {
+          ...p,
+          labels: p.labels.map((l) => (l.id === existing.id ? { ...l, text: nextText } : l)),
+        };
+      }
+      const pos = findPointInsideRoom(room);
+      return {
+        ...p,
+        labels: [
+          ...p.labels,
+          {
+            id: uid('lbl'),
+            x: pos.x,
+            y: pos.y,
+            text: nextText,
+            fontSize: 16,
+          },
+        ],
+      };
+    }, false);
   };
 
   return (
@@ -2740,20 +2793,58 @@ export function App() {
                 );
                 const totalCount = items.length + roomLeds.length + roomOpenings.length;
                 const isOpen = expandedRoomIdx === idx;
+                const isRenaming = renamingRoomId === r.id;
                 return (
                   <div key={r.id} className="room-card">
-                    <button
-                      type="button"
-                      className="room-row room-row-btn"
-                      onClick={() => setExpandedRoomIdx(isOpen ? null : idx)}
-                    >
-                      <span className="room-title-wrap">
-                        {isOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-                        <span>{name || `Помещение ${idx + 1}`}</span>
-                        <span className="room-count">({totalCount})</span>
-                      </span>
-                      <span className="room-area">{formatArea(r.areaSqM, plan.units)}</span>
-                    </button>
+                    <div className="room-row" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 4 }}>
+                      <button
+                        type="button"
+                        className="room-row-btn"
+                        style={{ flex: 1, minWidth: 0, display: 'flex', alignItems: 'center', gap: 4, background: 'none', border: 'none', color: 'inherit', padding: 0, cursor: 'pointer', textAlign: 'left' }}
+                        onClick={() => setExpandedRoomIdx(isOpen ? null : idx)}
+                      >
+                        <span className="room-title-wrap" style={{ flex: 1, minWidth: 0 }}>
+                          {isOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+                          {isRenaming ? (
+                            <input
+                              autoFocus
+                              className="field-input"
+                              style={{ height: 22, fontSize: 11, flex: 1, minWidth: 60 }}
+                              placeholder={`Помещение ${idx + 1}`}
+                              value={name ?? ''}
+                              onClick={(e) => e.stopPropagation()}
+                              onChange={(e) => renameRoom(r, e.target.value)}
+                              onBlur={() => setRenamingRoomId(null)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter' || e.key === 'Escape') {
+                                  setRenamingRoomId(null);
+                                }
+                              }}
+                            />
+                          ) : (
+                            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                              {name || `Помещение ${idx + 1}`}
+                            </span>
+                          )}
+                          <span className="room-count">({totalCount})</span>
+                        </span>
+                      </button>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
+                        <span className="room-area">{formatArea(r.areaSqM, plan.units)}</span>
+                        <button
+                          type="button"
+                          className="btn btn-icon"
+                          style={{ height: 20, width: 20, padding: 0, justifyContent: 'center' }}
+                          title="Переименовать помещение"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setRenamingRoomId(isRenaming ? null : r.id);
+                          }}
+                        >
+                          <Pencil size={10} />
+                        </button>
+                      </div>
+                    </div>
                     {isOpen && (
                       <div className="room-items">
                         <div className="field-row" style={{ marginBottom: 4 }}>
@@ -2763,33 +2854,7 @@ export function App() {
                             style={{ flex: 1, width: 'auto', height: 24, fontSize: 11 }}
                             placeholder={`Помещение ${idx + 1}`}
                             value={name ?? ''}
-                            onChange={(e) => {
-                              const nextText = e.target.value;
-                              updatePlan((p) => {
-                                const existing = p.labels.find((l) => pointInPolygon({ x: l.x, y: l.y }, r.points));
-                                if (existing) {
-                                  return {
-                                    ...p,
-                                    labels: p.labels.map((l) =>
-                                      l.id === existing.id ? { ...l, text: nextText } : l
-                                    ),
-                                  };
-                                }
-                                return {
-                                  ...p,
-                                  labels: [
-                                    ...p.labels,
-                                    {
-                                      id: uid('lbl'),
-                                      x: Math.round(r.centroid.x),
-                                      y: Math.round(r.centroid.y),
-                                      text: nextText,
-                                      fontSize: 16,
-                                    },
-                                  ],
-                                };
-                              });
-                            }}
+                            onChange={(e) => renameRoom(r, e.target.value)}
                           />
                         </div>
                         {totalCount === 0 ? (
