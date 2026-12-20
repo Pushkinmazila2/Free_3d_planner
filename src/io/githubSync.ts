@@ -187,7 +187,7 @@ export async function fetchGitHubCommitHistory(
     shortSha: c.sha.slice(0, 7),
     message: c.commit.message,
     author: c.commit.author?.name || 'User',
-    date: c.commit.date || '',
+    date: c.commit.author?.date || '',
     htmlUrl: c.html_url,
   }));
 }

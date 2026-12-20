@@ -149,39 +149,7 @@ export function computePlanSurfaceAreas(
     }
     const grossWallAreaSqM = room.perimeterM * avgWallHeightM;
     // Subtract openings that sit on walls adjacent to this room (within 300mm of room polygon)
-    if (scope.mode === 'rooms') {
-    const selectedRooms = rooms.filter((r) => scope.roomIds.includes(r.id));
-    if (selectedRooms.length === 0) {
-      return { floorAreaSqM: 0, ceilingAreaSqM: 0, grossWallAreaSqM: 0, openingsAreaSqM: 0, netWallAreaSqM: 0 };
-    }
-    let floorAreaSqM = 0;
-    let grossWallAreaSqM = 0;
-    let openingsAreaSqM = 0;
-    for (const room of selectedRooms) {
-      floorAreaSqM += room.areaSqM;
-      grossWallAreaSqM += room.perimeterM * avgWallHeightM;
-      openingsAreaSqM += plan.openings.reduce((sum, op) => {
-        const w = plan.walls.find((x) => x.id === op.wallId);
-        if (!w) return sum;
-        const g = getOpeningWorldGeometry(op, w);
-        const probeA = { x: g.cx + g.nx * 250, y: g.cy + g.ny * 250 };
-        const probeB = { x: g.cx - g.nx * 250, y: g.cy - g.ny * 250 };
-        if (pointInPolygon(probeA, room.points) || pointInPolygon(probeB, room.points)) {
-          return sum + (op.width / 1000) * (op.height / 1000);
-        }
-        return sum;
-      }, 0);
-    }
-    return {
-      floorAreaSqM,
-      ceilingAreaSqM: floorAreaSqM,
-      grossWallAreaSqM,
-      openingsAreaSqM,
-      netWallAreaSqM: Math.max(0, grossWallAreaSqM - openingsAreaSqM),
-    };
-  }
-
-  const openingsAreaSqM = plan.openings.reduce((sum, op) => {
+    const openingsAreaSqM = plan.openings.reduce((sum, op) => {
       const w = plan.walls.find((x) => x.id === op.wallId);
       if (!w) return sum;
       const g = getOpeningWorldGeometry(op, w);
