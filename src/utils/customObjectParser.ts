@@ -127,6 +127,9 @@ export interface ParsedCustomObject extends FurnitureCatalogEntry {
   powerWatts?: number;
   price?: number;
   currency?: string;
+  /** Non-empty when loaded from a shared external Git repository */
+  sourceRepoId?: string;
+  sourceRepoName?: string;
   // LED-specific fields when kind === 'led'
   lengthMm?: number;
   wattsPerMeter?: number;

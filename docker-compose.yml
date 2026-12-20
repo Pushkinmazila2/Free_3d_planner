@@ -18,4 +18,6 @@ services:
       GITHUB_TOKEN: ${GITHUB_TOKEN:-}
       GITHUB_AUTOSAVE: ${GITHUB_AUTOSAVE:-true}
       GITHUB_AUTOSAVE_INTERVAL: ${GITHUB_AUTOSAVE_INTERVAL:-120}
+      # Общие GitHub-репозитории объектов и материалов (JSON-массив)
+      GITHUB_SHARED_REPOS: ${GITHUB_SHARED_REPOS:-[]}
     restart: unless-stopped

@@ -17,12 +17,14 @@ import {
   GitHubCommitEntry,
   GitHubRemoteProject,
   GitHubSyncConfig,
+  GitSharedLibraryRepo,
   buildGitHubFilePath,
   fetchGitHubCommitHistory,
   isGitHubConfigured,
   listGitHubProjects,
   loadProjectFromGitHub,
   saveGitHubConfig,
+  saveSharedLibraryRepos,
 } from '../io/githubSync';
 import {
   SavedProjectMeta,
@@ -33,12 +35,15 @@ import {
 } from '../io/projectStorage';
 
 interface ProjectManagerModalProps {
-  initialTab?: 'projects' | 'github' | 'history';
+  initialTab?: 'projects' | 'github' | 'history' | 'libraries';
   canClose: boolean;
   activeProjectId: string;
   activeProjectName: string;
   activeGithubPath?: string;
   ghConfig: GitHubSyncConfig;
+  sharedRepos: GitSharedLibraryRepo[];
+  onChangeSharedRepos: (repos: GitSharedLibraryRepo[]) => void;
+  onSyncSharedLibraries: () => Promise<{ objectsCount: number; materialsCount: number }>;
   onChangeGhConfig: (cfg: GitHubSyncConfig) => void;
   onSelectLocalProject: (id: string, plan: FloorPlanState) => void;
   onSelectRemoteProject: (id: string, path: string, plan: FloorPlanState) => void;
@@ -55,6 +60,9 @@ export const ProjectManagerModal: React.FC<ProjectManagerModalProps> = ({
   activeProjectName,
   activeGithubPath,
   ghConfig,
+  sharedRepos,
+  onChangeSharedRepos,
+  onSyncSharedLibraries,
   onChangeGhConfig,
   onSelectLocalProject,
   onSelectRemoteProject,
@@ -63,7 +71,13 @@ export const ProjectManagerModal: React.FC<ProjectManagerModalProps> = ({
   onCommitNow,
   onClose,
 }) => {
-  const [tab, setTab] = useState<'projects' | 'github' | 'history'>(initialTab);
+  const [tab, setTab] = useState<'projects' | 'github' | 'history' | 'libraries'>(initialTab);
+  const [libName, setLibName] = useState('Общая база объектов');
+  const [libOwner, setLibOwner] = useState('');
+  const [libRepo, setLibRepo] = useState('');
+  const [libBranch, setLibBranch] = useState('main');
+  const [libFolder, setLibFolder] = useState('library');
+  const [libToken, setLibToken] = useState('');
   const [localList, setLocalList] = useState<SavedProjectMeta[]>(() => listSavedProjects());
   const [remoteList, setRemoteList] = useState<GitHubRemoteProject[]>([]);
   const [commits, setCommits] = useState<GitHubCommitEntry[]>([]);
@@ -142,6 +156,9 @@ export const ProjectManagerModal: React.FC<ProjectManagerModalProps> = ({
           </button>
           <button type="button" className={tab === 'history' ? 'active' : ''} onClick={() => setTab('history')}>
             <History size={12} /> История (Git)
+          </button>
+          <button type="button" className={tab === 'libraries' ? 'active' : ''} onClick={() => setTab('libraries')}>
+            <Cloud size={12} /> Общие базы ({sharedRepos.length})
           </button>
         </div>
 
@@ -531,6 +548,124 @@ export const ProjectManagerModal: React.FC<ProjectManagerModalProps> = ({
                   ))}
                 </div>
               )}
+            </>
+          )}
+
+          {tab === 'libraries' && (
+            <>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
+                  Общие GitHub-репозитории объектов и материалов (можно подключить несколько, в т.ч. через ENV):
+                </span>
+                <button
+                  type="button"
+                  className="btn btn-accent"
+                  disabled={busy || sharedRepos.length === 0}
+                  onClick={async () => {
+                    setBusy(true);
+                    setError(null);
+                    setStatusMsg(null);
+                    try {
+                      const res = await onSyncSharedLibraries();
+                      setStatusMsg(`Загружено из общих Git-баз: ${res.objectsCount} объектов, ${res.materialsCount} материалов`);
+                    } catch (err) {
+                      setError(err instanceof Error ? err.message : 'Ошибка синхронизации общих баз');
+                    } finally {
+                      setBusy(false);
+                    }
+                  }}
+                >
+                  <RefreshCw size={12} /> Синхронизировать все
+                </button>
+              </div>
+
+              {sharedRepos.length > 0 && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  {sharedRepos.map((sr) => (
+                    <div
+                      key={sr.id}
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        padding: '8px 10px',
+                        borderRadius: 6,
+                        background: 'var(--bg-panel-elevated)',
+                        border: '1px solid var(--border-strong)',
+                      }}
+                    >
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                        <span style={{ fontWeight: 600, fontSize: 12 }}>
+                          {sr.name}{' '}
+                          {sr.fromEnv && (
+                            <span style={{ fontSize: 10, color: '#38bdf8', fontWeight: 500 }}>• ENV</span>
+                          )}
+                        </span>
+                        <span className="mono" style={{ fontSize: 10, color: 'var(--text-muted)' }}>
+                          {sr.owner}/{sr.repo} ({sr.branch}/{sr.folder || 'library'})
+                        </span>
+                      </div>
+                      {!sr.fromEnv && (
+                        <button
+                          type="button"
+                          className="btn btn-danger btn-icon"
+                          title="Удалить репозиторий"
+                          onClick={() => {
+                            const next = sharedRepos.filter((x) => x.id !== sr.id);
+                            onChangeSharedRepos(next);
+                            saveSharedLibraryRepos(next.filter((x) => !x.fromEnv));
+                          }}
+                        >
+                          <Trash2 size={12} />
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <div style={{ padding: 10, background: 'var(--bg-panel-elevated)', borderRadius: 8, border: '1px solid var(--border-strong)', display: 'flex', flexDirection: 'column', gap: 6 }}>
+                <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-secondary)' }}>
+                  Добавить общий репозиторий объектов и материалов:
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
+                  <input className="field-input" style={{ width: '100%' }} placeholder="Название базы (напр. Отделка)" value={libName} onChange={(e) => setLibName(e.target.value)} />
+                  <input className="field-input" style={{ width: '100%' }} placeholder="Владелец (owner)" value={libOwner} onChange={(e) => setLibOwner(e.target.value)} />
+                  <input className="field-input" style={{ width: '100%' }} placeholder="Репозиторий (repo)" value={libRepo} onChange={(e) => setLibRepo(e.target.value)} />
+                  <input className="field-input" style={{ width: '100%' }} placeholder="Ветка (main)" value={libBranch} onChange={(e) => setLibBranch(e.target.value)} />
+                  <input className="field-input" style={{ width: '100%' }} placeholder="Папка (library)" value={libFolder} onChange={(e) => setLibFolder(e.target.value)} />
+                  <input className="field-input" style={{ width: '100%' }} type="password" placeholder="Token (для записи/приватных)" value={libToken} onChange={(e) => setLibToken(e.target.value)} />
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-accent"
+                  style={{ alignSelf: 'flex-end' }}
+                  onClick={() => {
+                    if (!libOwner.trim() || !libRepo.trim()) {
+                      setError('Укажите владельца и репозиторий');
+                      return;
+                    }
+                    const nextRepo: GitSharedLibraryRepo = {
+                      id: `lib_${Date.now()}`,
+                      name: libName.trim() || `${libOwner}/${libRepo}`,
+                      owner: libOwner.trim(),
+                      repo: libRepo.trim(),
+                      branch: libBranch.trim() || 'main',
+                      folder: libFolder.trim() || 'library',
+                      token: libToken.trim(),
+                    };
+                    const next = [...sharedRepos, nextRepo];
+                    onChangeSharedRepos(next);
+                    saveSharedLibraryRepos(next.filter((x) => !x.fromEnv));
+                    setLibOwner('');
+                    setLibRepo('');
+                    setLibToken('');
+                    setStatusMsg(`Репозиторий «${nextRepo.name}» добавлен. Нажмите «Синхронизировать все».`);
+                  }}
+                >
+                  <Plus size={12} /> Добавить базу
+                </button>
+              </div>
             </>
           )}
         </div>

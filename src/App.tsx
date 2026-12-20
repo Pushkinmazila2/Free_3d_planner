@@ -115,9 +115,13 @@ import {
 } from './io/projectStorage';
 import {
   GitHubSyncConfig,
+  GitSharedLibraryRepo,
   buildGitHubFilePath,
+  fetchSharedLibraryCatalog,
   isGitHubConfigured,
   loadGitHubConfig,
+  loadSharedLibraryRepos,
+  publishItemToSharedLibrary,
   saveProjectToGitHub,
 } from './io/githubSync';
 
@@ -153,6 +157,11 @@ export function App() {
     isOfflineStandalone() ? null : 'projects'
   );
   const [ghConfig, setGhConfig] = useState<GitHubSyncConfig>(() => loadGitHubConfig());
+  const [sharedRepos, setSharedRepos] = useState<GitSharedLibraryRepo[]>(() =>
+    isOfflineStandalone() ? [] : loadSharedLibraryRepos()
+  );
+  const [externalGitObjects, setExternalGitObjects] = useState<ParsedCustomObject[]>([]);
+  const [externalGitMaterials, setExternalGitMaterials] = useState<ParsedCustomObject[]>([]);
   const [syncStatus, setSyncStatus] = useState<'local' | 'syncing' | 'synced' | 'error'>('local');
   const lastSyncedHashRef = useRef<string>('');
 
@@ -708,9 +717,27 @@ export function App() {
     singleSel?.kind === 'label' ? plan.labels.find((l) => l.id === singleSel.id) : undefined;
 
   const allCatalogItems = useMemo(() => {
-    const customLabels = new Set(customObjects.map((c) => c.label));
-    return [...customObjects, ...FURNITURE_CATALOG.filter((f) => !customLabels.has(f.label))];
-  }, [customObjects]);
+    const seen = new Set<string>();
+    const combined: Array<FurnitureCatalogEntry & Partial<ParsedCustomObject>> = [];
+    for (const item of [...customObjects, ...externalGitObjects, ...FURNITURE_CATALOG]) {
+      if (seen.has(item.label)) continue;
+      seen.add(item.label);
+      combined.push(item);
+    }
+    return combined;
+  }, [customObjects, externalGitObjects]);
+
+  const allMaterials = useMemo(() => {
+    const seen = new Set<string>();
+    const combined: ParsedCustomObject[] = [];
+    for (const m of [...customMaterials, ...externalGitMaterials]) {
+      const key = `${m.label}_${m.sourceRepoId || 'local'}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      combined.push(m);
+    }
+    return combined;
+  }, [customMaterials, externalGitMaterials]);
 
   const furnitureCategories = useMemo(() => {
     const map = new Map<string, FurnitureCatalogEntry[]>();
@@ -928,6 +955,52 @@ export function App() {
     }, intervalMs);
     return () => clearInterval(timer);
   }, [offlineMode, ghConfig, plan, commitProjectToGitHub]);
+
+  const syncAllSharedLibraries = useCallback(async () => {
+    if (offlineMode || sharedRepos.length === 0) {
+      return { objectsCount: 0, materialsCount: 0 };
+    }
+    const results = await Promise.allSettled(sharedRepos.map((r) => fetchSharedLibraryCatalog(r)));
+    const objs: ParsedCustomObject[] = [];
+    const mats: ParsedCustomObject[] = [];
+    for (const res of results) {
+      if (res.status === 'fulfilled') {
+        objs.push(...res.value.objects);
+        mats.push(...res.value.materials);
+      }
+    }
+    setExternalGitObjects(objs);
+    setExternalGitMaterials(mats);
+    return { objectsCount: objs.length, materialsCount: mats.length };
+  }, [offlineMode, sharedRepos]);
+
+  useEffect(() => {
+    if (!offlineMode && sharedRepos.length > 0) {
+      syncAllSharedLibraries().catch(() => {});
+    }
+  }, [offlineMode, sharedRepos, syncAllSharedLibraries]);
+
+  const handlePublishToSharedGit = async (item: ParsedCustomObject) => {
+    if (sharedRepos.length === 0) {
+      notify('Сначала подключите общий GitHub-репозиторий (в меню Проекты → Общие базы)');
+      return;
+    }
+    let targetRepo = sharedRepos[0];
+    if (sharedRepos.length > 1) {
+      const listTxt = sharedRepos.map((r, i) => `${i + 1}. ${r.name} (${r.owner}/${r.repo})`).join('\n');
+      const pick = window.prompt(`Выберите номер общей Git-базы для сохранения «${item.label}»:\n${listTxt}`, '1');
+      if (!pick) return;
+      const idx = Math.max(0, Math.min(sharedRepos.length - 1, (Number(pick) || 1) - 1));
+      targetRepo = sharedRepos[idx];
+    }
+    try {
+      await publishItemToSharedLibrary(targetRepo, item);
+      await syncAllSharedLibraries();
+      notify(`«${item.label}» сохранён в общую Git-базу «${targetRepo.name}»`);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Ошибка записи в Git-базу');
+    }
+  };
 
   return (
     <div className="app-shell">
@@ -1408,8 +1481,27 @@ export function App() {
                                   <X size={10} />
                                 </button>
                               )}
+                              {!offlineMode && sharedRepos.length > 0 && (
+                                <button
+                                  type="button"
+                                  className="btn btn-icon"
+                                  style={{ height: 18, width: 18, padding: 0, justifyContent: 'center' }}
+                                  title="Сохранить объект в общую Git-базу"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handlePublishToSharedGit({ kind: 'object', ...item });
+                                  }}
+                                >
+                                  <Upload size={10} />
+                                </button>
+                              )}
                             </div>
                           </div>
+                          {(item as ParsedCustomObject).sourceRepoName && (
+                            <span style={{ fontSize: 9, color: '#38bdf8', fontWeight: 600 }}>
+                              Внешний • Git: {(item as ParsedCustomObject).sourceRepoName}
+                            </span>
+                          )}
                           <span className="furn-card-size">
                             {item.width / 10}×{item.depth / 10} см
                             {item.parts && item.parts.length > 1 ? ` • ${item.parts.length} ч.` : ''}
@@ -3531,7 +3623,7 @@ export function App() {
                     className={calcTab === 'registry' ? 'active' : ''}
                     onClick={() => setCalcTab('registry')}
                   >
-                    Реестр материалов ({customMaterials.length})
+                    Реестр материалов ({allMaterials.length})
                   </button>
                 </div>
               </div>
@@ -3590,24 +3682,32 @@ export function App() {
                   </button>
                 </div>
 
-                {customMaterials.length === 0 ? (
+                {allMaterials.length === 0 ? (
                   <div style={{ padding: 20, textAlign: 'center', color: 'var(--text-muted)', fontSize: 12, background: 'var(--bg-panel-elevated)', borderRadius: 8 }}>
-                    Реестр пуст. Добавьте материал вручную кнопкой выше или импортируйте через ИИ-JSON в библиотеке.
+                    Реестр пуст. Добавьте материал вручную кнопкой выше, импортируйте через ИИ-JSON или синхронизируйте общие Git-базы.
                   </div>
                 ) : (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                    {customMaterials.map((m, idx) => {
+                    {allMaterials.map((m, idx) => {
+                      const isExternal = Boolean(m.sourceRepoName);
                       const updateMat = (patch: Partial<ParsedCustomObject>) => {
-                        const next = customMaterials.map((item, i) => (i === idx ? { ...item, ...patch } : item));
-                        setCustomMaterials(next);
-                        localStorage.setItem('plandraft_custom_materials', JSON.stringify(next));
+                        if (isExternal) {
+                          const localCopy: ParsedCustomObject = { ...m, ...patch, sourceRepoId: undefined, sourceRepoName: undefined };
+                          const next = [localCopy, ...customMaterials.filter((x) => x.label !== localCopy.label)];
+                          setCustomMaterials(next);
+                          localStorage.setItem('plandraft_custom_materials', JSON.stringify(next));
+                        } else {
+                          const next = customMaterials.map((item) => (item === m ? { ...item, ...patch } : item));
+                          setCustomMaterials(next);
+                          localStorage.setItem('plandraft_custom_materials', JSON.stringify(next));
+                        }
                       };
                       return (
                         <div
-                          key={`${m.label}_${idx}`}
+                          key={`${m.label}_${m.sourceRepoId || 'local'}_${idx}`}
                           style={{
                             background: 'var(--bg-panel-elevated)',
-                            border: '1px solid var(--border-strong)',
+                            border: isExternal ? '1px solid rgba(56, 189, 248, 0.5)' : '1px solid var(--border-strong)',
                             borderRadius: 8,
                             padding: 10,
                             display: 'flex',
@@ -3615,6 +3715,11 @@ export function App() {
                             gap: 6,
                           }}
                         >
+                          {isExternal && (
+                            <div style={{ fontSize: 10, color: '#38bdf8', fontWeight: 600 }}>
+                              Внешний ресурс • Git: {m.sourceRepoName}
+                            </div>
+                          )}
                           <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
                             <input
                               className="field-input"
@@ -3637,19 +3742,32 @@ export function App() {
                               <option value="wallpaper">Обои</option>
                               <option value="baseboard">Плинтус</option>
                             </select>
-                            <button
-                              type="button"
-                              className="btn btn-danger btn-icon"
-                              style={{ height: 26 }}
-                              title="Удалить материал из реестра"
-                              onClick={() => {
-                                const next = customMaterials.filter((_, i) => i !== idx);
-                                setCustomMaterials(next);
-                                localStorage.setItem('plandraft_custom_materials', JSON.stringify(next));
-                              }}
-                            >
-                              <Trash2 size={12} />
-                            </button>
+                            {!offlineMode && sharedRepos.length > 0 && (
+                              <button
+                                type="button"
+                                className="btn"
+                                style={{ height: 26, padding: '0 7px', fontSize: 11 }}
+                                title="Сохранить в общую Git-базу"
+                                onClick={() => handlePublishToSharedGit(m)}
+                              >
+                                <Upload size={11} /> Git
+                              </button>
+                            )}
+                            {!isExternal && (
+                              <button
+                                type="button"
+                                className="btn btn-danger btn-icon"
+                                style={{ height: 26 }}
+                                title="Удалить материал из реестра"
+                                onClick={() => {
+                                  const next = customMaterials.filter((item) => item !== m);
+                                  setCustomMaterials(next);
+                                  localStorage.setItem('plandraft_custom_materials', JSON.stringify(next));
+                                }}
+                              >
+                                <Trash2 size={12} />
+                              </button>
+                            )}
                           </div>
 
                           {m.materialRole === 'wallpaper' ? (
@@ -3945,7 +4063,7 @@ export function App() {
 
                     {cfg.enabled && (
                       <>
-                      {customMaterials.length > 0 && (
+                      {allMaterials.length > 0 && (
                         <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 8 }}>
                           <span style={{ fontSize: 11, color: 'var(--text-secondary)', whiteSpace: 'nowrap' }}>
                             Из моих материалов:
@@ -3956,7 +4074,7 @@ export function App() {
                             value=""
                             onChange={(e) => {
                               const idx = Number(e.target.value);
-                              const m = customMaterials[idx];
+                              const m = allMaterials[idx];
                               if (!m) return;
                               if (m.materialRole === 'primer') {
                                 updateSurface({
@@ -3993,10 +4111,10 @@ export function App() {
                             }}
                           >
                             <option value="">— Выбрать добавленную краску / грунтовку / обои —</option>
-                            {customMaterials
+                            {allMaterials
                               .filter((m) => m.materialRole !== 'baseboard')
                               .map((m, mIdx) => {
-                                const origIdx = customMaterials.indexOf(m);
+                                const origIdx = allMaterials.indexOf(m);
                                 const roleLbl =
                                   m.materialRole === 'primer'
                                     ? 'Грунтовка'
@@ -4005,7 +4123,7 @@ export function App() {
                                     : 'Краска';
                                 return (
                                   <option key={`${m.label}_${mIdx}`} value={origIdx}>
-                                    {roleLbl}: {m.label}
+                                    {roleLbl}: {m.label}{m.sourceRepoName ? ` [Git: ${m.sourceRepoName}]` : ''}
                                   </option>
                                 );
                               })}
@@ -4328,13 +4446,13 @@ export function App() {
 
               {activeBaseboardConfig.enabled && (
                 <>
-                  {customMaterials.some((m) => m.materialRole === 'baseboard') && (
+                  {allMaterials.some((m) => m.materialRole === 'baseboard') && (
                     <select
                       className="select-ctrl"
                       style={{ height: 26, fontSize: 11 }}
                       value=""
                       onChange={(e) => {
-                        const m = customMaterials[Number(e.target.value)];
+                        const m = allMaterials[Number(e.target.value)];
                         if (!m) return;
                         const patch = {
                           name: m.label,
@@ -4352,10 +4470,10 @@ export function App() {
                       }}
                     >
                       <option value="">— Выбрать добавленный плинтус —</option>
-                      {customMaterials.map((m, idx) =>
+                      {allMaterials.map((m, idx) =>
                         m.materialRole === 'baseboard' ? (
                           <option key={`${m.label}_${idx}`} value={idx}>
-                            {m.label} ({m.plankLengthM ?? 2.4} м, {m.price ?? 0} ₽)
+                            {m.label} ({m.plankLengthM ?? 2.4} м, {m.price ?? 0} ₽){m.sourceRepoName ? ` [Git: ${m.sourceRepoName}]` : ''}
                           </option>
                         ) : null
                       )}
@@ -4714,6 +4832,9 @@ export function App() {
           activeProjectName={plan.name}
           activeGithubPath={activeGithubPath}
           ghConfig={ghConfig}
+          sharedRepos={sharedRepos}
+          onChangeSharedRepos={setSharedRepos}
+          onSyncSharedLibraries={syncAllSharedLibraries}
           onChangeGhConfig={setGhConfig}
           onSelectLocalProject={(id, loadedPlan) => {
             setActiveProjectId(id);
