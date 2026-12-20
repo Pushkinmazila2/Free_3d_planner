@@ -388,3 +388,114 @@ export function exportObjectToDxf(data: ObjectBlueprintData): string {
     '0', 'EOF',
   ].join('\n');
 }
+
+/**
+ * Generate a Bazis-Mebelshchik JavaScript macro (.js) that creates parametric panels
+ * via Bazis API (AddHorizPanel / AddVertPanel / AddFrontPanel).
+ */
+export function exportObjectToBazisScript(data: ObjectBlueprintData): string {
+  const b = computeObjectBounds(data.parts);
+  const lines: string[] = [
+    `// Скрипт для БАЗИС-Мебельщик: ${data.name}`,
+    `// Запуск: Файл -> Скрипты -> Выполнить скрипт`,
+    `// Габариты изделия: ${Math.round(b.w)} x ${Math.round(b.d)} x ${Math.round(b.h)} мм`,
+    `Undo.Changing(Model);`,
+    `var root = AddBlock(${JSON.stringify(data.name || 'Модуль')});`,
+    '',
+  ];
+
+  data.parts.forEach((p, idx) => {
+    const partName = p.label || `Деталь ${idx + 1}`;
+    const x1 = Math.round(p.offsetX - p.width / 2 - b.minX);
+    const x2 = Math.round(p.offsetX + p.width / 2 - b.minX);
+    const y1 = Math.round(p.offsetY - p.depth / 2 - b.minY);
+    const y2 = Math.round(p.offsetY + p.depth / 2 - b.minY);
+    const z1 = Math.round(p.offsetZ);
+    const z2 = Math.round(p.offsetZ + p.height);
+
+    // Determine panel orientation by thinnest axis
+    const minDim = Math.min(p.width, p.depth, p.height);
+    lines.push(`// ${idx + 1}. ${partName} (${Math.round(p.width)}x${Math.round(p.depth)}x${Math.round(p.height)} мм)`);
+    lines.push(`ActiveMaterial.Make(${JSON.stringify(partName)}, ${Math.round(minDim)});`);
+
+    if (p.height === minDim) {
+      // Horizontal panel (shelf, top, bottom)
+      lines.push(`var p${idx} = AddHorizPanel(${x1}, ${y1}, ${x2}, ${y2}, ${z1});`);
+    } else if (p.width === minDim) {
+      // Vertical side panel (left/right wall)
+      lines.push(`var p${idx} = AddVertPanel(${z1}, ${y1}, ${z2}, ${y2}, ${x1});`);
+    } else {
+      // Front/back panel (facade, back wall)
+      lines.push(`var p${idx} = AddFrontPanel(${x1}, ${z1}, ${x2}, ${z2}, ${y1});`);
+    }
+    lines.push(`p${idx}.Name = ${JSON.stringify(partName)};`);
+    lines.push(`p${idx}.Owner = root;`);
+    lines.push('');
+  });
+
+  if (data.holes.length > 0) {
+    lines.push(`// Карта присадки (${data.holes.length} отв.) для справки:`);
+    data.holes.forEach((h, idx) => {
+      lines.push(
+        `// ${idx + 1}. ${h.label || 'Отверстие'} | Ось ${h.axis.toUpperCase()} | Ø${h.diameterMm}x${h.depthMm} | X=${Math.round(h.x - b.minX)}, Y=${Math.round(h.y - b.minY)}, Z=${Math.round(h.z)}`
+      );
+    });
+    lines.push('');
+  }
+
+  lines.push(`Action.Commit();`);
+  return lines.join('\n');
+}
+
+/**
+ * Generate a semicolon-delimited UTF-8 BOM CSV cutlist & drilling table
+ * compatible with Bazis-Raskroy / Bazis-Smeta / Excel.
+ */
+export function exportObjectToCutlistCsv(data: ObjectBlueprintData): string {
+  const b = computeObjectBounds(data.parts);
+  const rows: string[] = [
+    `Изделие;${data.name};Габариты (мм);${Math.round(b.w)}x${Math.round(b.d)}x${Math.round(b.h)}`,
+    '',
+    '№;Название детали;Форма;Длина (мм);Ширина (мм);Толщина (мм);Цвет;X (мм);Y (мм);Z (мм)',
+  ];
+
+  data.parts.forEach((p, idx) => {
+    const dims = [Math.round(p.width), Math.round(p.depth), Math.round(p.height)].sort((a, c) => c - a);
+    const shapeTxt = p.shape === 'round' ? 'Цилиндр' : 'Плита';
+    rows.push(
+      [
+        idx + 1,
+        p.label || `Деталь ${idx + 1}`,
+        shapeTxt,
+        dims[0],
+        dims[1],
+        dims[2],
+        p.color || '#cbd5e1',
+        Math.round(p.offsetX - b.minX),
+        Math.round(p.offsetY - b.minY),
+        Math.round(p.offsetZ),
+      ].join(';')
+    );
+  });
+
+  if (data.holes.length > 0) {
+    rows.push('');
+    rows.push('№;Назначение отверстия;Ось;Диаметр (мм);Глубина (мм);X (мм);Y (мм);Z (мм)');
+    data.holes.forEach((h, idx) => {
+      rows.push(
+        [
+          idx + 1,
+          h.label || 'Отверстие',
+          h.axis.toUpperCase(),
+          h.diameterMm,
+          h.depthMm,
+          Math.round(h.x - b.minX),
+          Math.round(h.y - b.minY),
+          Math.round(h.z),
+        ].join(';')
+      );
+    });
+  }
+
+  return '\uFEFF' + rows.join('\r\n');
+}

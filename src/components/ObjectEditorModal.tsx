@@ -3,7 +3,12 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
 import { Copy, Download, Eye, Layers, Maximize2, Minimize2, Plus, RotateCcw, Save, Sparkles, Trash2, Upload, Wrench, X } from 'lucide-react';
-import { exportObjectToDxf, exportObjectToPdf } from '../io/objectCadExport';
+import {
+  exportObjectToBazisScript,
+  exportObjectToCutlistCsv,
+  exportObjectToDxf,
+  exportObjectToPdf,
+} from '../io/objectCadExport';
 import { DrillHole, ObjectPart } from '../types/cad';
 import { FURNITURE_CATALOG, FURNITURE_CATEGORIES, FurnitureCatalogEntry } from '../data/furnitureCatalog';
 import {
@@ -739,6 +744,54 @@ export const ObjectEditorModal: React.FC<ObjectEditorModalProps> = ({
     setTimeout(() => URL.revokeObjectURL(url), 1500);
   };
 
+  const handleExportBazis = () => {
+    const obj = buildCurrentObject();
+    if (!obj) return;
+    const script = exportObjectToBazisScript({
+      name: obj.label,
+      category: obj.category,
+      width: obj.width,
+      depth: obj.depth,
+      height: obj.height,
+      parts: obj.parts || [],
+      holes: obj.holes || [],
+      price: obj.price,
+    });
+    const blob = new Blob([script], { type: 'application/javascript;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${(obj.label || 'object').replace(/[^\wа-яА-ЯёЁ-]+/g, '_')}_bazis.js`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
+  };
+
+  const handleExportCutlistCsv = () => {
+    const obj = buildCurrentObject();
+    if (!obj) return;
+    const csv = exportObjectToCutlistCsv({
+      name: obj.label,
+      category: obj.category,
+      width: obj.width,
+      depth: obj.depth,
+      height: obj.height,
+      parts: obj.parts || [],
+      holes: obj.holes || [],
+      price: obj.price,
+    });
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${(obj.label || 'object').replace(/[^\wа-яА-ЯёЁ-]+/g, '_')}_raskroy.csv`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
+  };
+
   const handleExportJson = () => {
     const obj = buildCurrentObject();
     if (!obj) return;
@@ -998,6 +1051,22 @@ export const ObjectEditorModal: React.FC<ObjectEditorModalProps> = ({
               title="Экспорт 3 проекций и отверстий в AutoCAD DXF"
             >
               <Download size={13} /> CAD (DXF)
+            </button>
+            <button
+              type="button"
+              className="btn"
+              onClick={handleExportBazis}
+              title="Экспорт скрипта построения панелей для БАЗИС-Мебельщик (.js)"
+            >
+              <Download size={13} /> БАЗИС (.js)
+            </button>
+            <button
+              type="button"
+              className="btn"
+              onClick={handleExportCutlistCsv}
+              title="Экспорт таблицы раскроя и присадки для БАЗИС-Раскрой / Excel (.csv)"
+            >
+              <Download size={13} /> Раскрой (.csv)
             </button>
             <button type="button" className="btn btn-accent" onClick={handleSave}>
               <Save size={14} /> Сохранить в библиотеку
