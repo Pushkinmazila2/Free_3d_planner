@@ -162,7 +162,7 @@ function renderBlueprintPage(
   curY += 5;
 
   doc.setDrawColor(148, 163, 184);
-  drawPdfText(doc, '№   Форма      Ш × Г × В (мм)         X, Y, Z (мм)', specX, curY, {
+  drawPdfText(doc, '№   Деталь (форма)          Ш × Г × В (мм)      X, Y, Z (мм)', specX, curY, {
     fontSize: 7,
     color: '#475569',
     bold: true,
@@ -173,10 +173,12 @@ function renderBlueprintPage(
 
   data.parts.slice(0, 24).forEach((p, idx) => {
     const shapeTxt = p.shape === 'round' ? 'Цил.' : 'Плита';
-    const dimTxt = `${Math.round(p.width)}×${Math.round(p.depth)}×${Math.round(p.height)}`;
+    const rawName = p.label ? `${p.label} (${shapeTxt})` : shapeTxt;
+    const nameCol = rawName.slice(0, 20).padEnd(20, ' ');
+    const dimTxt = `${Math.round(p.width)}×${Math.round(p.depth)}×${Math.round(p.height)}`.padEnd(16, ' ');
     const posTxt = `${Math.round(p.offsetX)}, ${Math.round(p.offsetY)}, ${Math.round(p.offsetZ)}`;
-    drawPdfText(doc, `${idx + 1}.  ${shapeTxt}    ${dimTxt.padEnd(18, ' ')} ${posTxt}`, specX, curY, {
-      fontSize: 7,
+    drawPdfText(doc, `${String(idx + 1).padStart(2, ' ')}. ${nameCol} ${dimTxt} ${posTxt}`, specX, curY, {
+      fontSize: 6.8,
       color: '#0f172a',
     });
     curY += 4.3;
@@ -312,8 +314,15 @@ function dxfCircle(layer: string, cx: number, cy: number, r: number): string {
   return ['0', 'CIRCLE', '8', layer, '10', cx.toFixed(2), '20', cy.toFixed(2), '30', '0', '40', r.toFixed(2)].join('\n');
 }
 
+function encodeDxfUnicode(txt: string): string {
+  return txt.replace(/[^\x20-\x7E]/g, (ch) => {
+    const hex = ch.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0');
+    return `\\U+${hex}`;
+  });
+}
+
 function dxfText(layer: string, x: number, y: number, txt: string, h = 40): string {
-  return ['0', 'TEXT', '8', layer, '10', x.toFixed(2), '20', y.toFixed(2), '30', '0', '40', String(h), '1', txt].join('\n');
+  return ['0', 'TEXT', '8', layer, '10', x.toFixed(2), '20', y.toFixed(2), '30', '0', '40', String(h), '1', encodeDxfUnicode(txt)].join('\n');
 }
 
 export function exportObjectToDxf(data: ObjectBlueprintData): string {
@@ -363,6 +372,7 @@ export function exportObjectToDxf(data: ObjectBlueprintData): string {
     '0', 'SECTION',
     '2', 'HEADER',
     '9', '$ACADVER', '1', 'AC1009',
+    '9', '$DWGCODEPAGE', '3', 'ANSI_1251',
     '9', '$INSUNITS', '70', '4',
     '0', 'ENDSEC',
     '0', 'SECTION',

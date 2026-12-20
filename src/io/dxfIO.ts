@@ -15,6 +15,17 @@ function dxfLine(layer: string, x1: number, y1: number, x2: number, y2: number):
   ].join('\n');
 }
 
+function encodeDxfUnicode(txt: string): string {
+  return txt.replace(/[^\x20-\x7E]/g, (ch) => {
+    const hex = ch.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0');
+    return `\\U+${hex}`;
+  });
+}
+
+function decodeDxfUnicode(txt: string): string {
+  return txt.replace(/\\U\+([0-9A-Fa-f]{4})/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
+}
+
 function dxfText(layer: string, x: number, y: number, text: string, height = 180): string {
   return [
     '0', 'TEXT',
@@ -23,7 +34,7 @@ function dxfText(layer: string, x: number, y: number, text: string, height = 180
     '20', (-y).toFixed(2),
     '30', '0.0',
     '40', height.toFixed(1),
-    '1', text,
+    '1', encodeDxfUnicode(text),
   ].join('\n');
 }
 
@@ -133,6 +144,7 @@ export function exportToDxf(
     '0', 'SECTION',
     '2', 'HEADER',
     '9', '$ACADVER', '1', 'AC1009',
+    '9', '$DWGCODEPAGE', '3', 'ANSI_1251',
     '9', '$INSUNITS', '70', '4', // 4 = millimeters
     '0', 'ENDSEC',
     '0', 'SECTION',
@@ -185,7 +197,7 @@ export function importFromDxf(dxfText: string): { walls: Wall[]; labels: TextLab
         rawSegs.push({ a: polyPts[polyPts.length - 1], b: polyPts[0], layer: currentLayer });
       }
     } else if ((currentType === 'TEXT' || currentType === 'MTEXT') && textVal.trim()) {
-      rawLabels.push({ id: uid('lbl'), x: x1, y: -y1, text: textVal.trim() });
+      rawLabels.push({ id: uid('lbl'), x: x1, y: -y1, text: decodeDxfUnicode(textVal.trim()) });
     }
     currentType = '';
     currentLayer = '';
