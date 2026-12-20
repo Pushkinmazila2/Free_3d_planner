@@ -60,9 +60,16 @@
 
 ## Запуск в Docker
 
+Создайте `.env` на основе `.env.example` (укажите логин/пароль для HTTP Basic Auth и при необходимости параметры GitHub-репозитория):
+
 ```bash
+cp .env.example .env
 docker compose up -d --build
 ```
+
+Переменные окружения (`ENV`):
+- `AUTH_USER`, `AUTH_PASSWORD` — логин и пароль для HTTP-авторизации в Nginx (если оставить пустыми, авторизация отключается).
+- `GITHUB_OWNER`, `GITHUB_REPO`, `GITHUB_BRANCH`, `GITHUB_FOLDER`, `GITHUB_TOKEN`, `GITHUB_AUTOSAVE`, `GITHUB_AUTOSAVE_INTERVAL` — параметры GitHub-версионирования и автосохранения проектов.
 
 Приложение будет доступно по адресу: `http://localhost:8080`
 

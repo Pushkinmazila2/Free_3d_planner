@@ -38,12 +38,27 @@ export const DEFAULT_GITHUB_CONFIG: GitHubSyncConfig = {
 };
 
 export function loadGitHubConfig(): GitHubSyncConfig {
+  const env = typeof window !== 'undefined' ? window.__PLANDRAFT_ENV__ : undefined;
+  const fromEnv: Partial<GitHubSyncConfig> = {
+    ...(env?.GITHUB_OWNER ? { owner: env.GITHUB_OWNER } : {}),
+    ...(env?.GITHUB_REPO ? { repo: env.GITHUB_REPO } : {}),
+    ...(env?.GITHUB_BRANCH ? { branch: env.GITHUB_BRANCH } : {}),
+    ...(env?.GITHUB_FOLDER ? { folder: env.GITHUB_FOLDER } : {}),
+    ...(env?.GITHUB_TOKEN ? { token: env.GITHUB_TOKEN } : {}),
+    ...(env?.GITHUB_AUTOSAVE !== undefined ? { autosaveEnabled: Boolean(env.GITHUB_AUTOSAVE) } : {}),
+    ...(env?.GITHUB_AUTOSAVE_INTERVAL ? { autosaveIntervalSec: Number(env.GITHUB_AUTOSAVE_INTERVAL) } : {}),
+  };
   try {
     const raw = localStorage.getItem(GH_CONFIG_KEY);
-    if (!raw) return DEFAULT_GITHUB_CONFIG;
-    return { ...DEFAULT_GITHUB_CONFIG, ...JSON.parse(raw) };
+    if (!raw) return { ...DEFAULT_GITHUB_CONFIG, ...fromEnv };
+    const saved = JSON.parse(raw) as Partial<GitHubSyncConfig>;
+    return {
+      ...DEFAULT_GITHUB_CONFIG,
+      ...fromEnv,
+      ...Object.fromEntries(Object.entries(saved).filter(([, v]) => v !== '' && v !== undefined)),
+    };
   } catch {
-    return DEFAULT_GITHUB_CONFIG;
+    return { ...DEFAULT_GITHUB_CONFIG, ...fromEnv };
   }
 }
 

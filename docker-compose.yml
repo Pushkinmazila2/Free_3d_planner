@@ -6,4 +6,16 @@ services:
     container_name: free-3d-planner
     ports:
       - "8080:80"
+    environment:
+      # HTTP Basic Auth (оставьте пустыми, чтобы отключить)
+      AUTH_USER: ${AUTH_USER:-admin}
+      AUTH_PASSWORD: ${AUTH_PASSWORD:-changeme}
+      # GitHub-версионирование проектов
+      GITHUB_OWNER: ${GITHUB_OWNER:-}
+      GITHUB_REPO: ${GITHUB_REPO:-}
+      GITHUB_BRANCH: ${GITHUB_BRANCH:-main}
+      GITHUB_FOLDER: ${GITHUB_FOLDER:-projects}
+      GITHUB_TOKEN: ${GITHUB_TOKEN:-}
+      GITHUB_AUTOSAVE: ${GITHUB_AUTOSAVE:-true}
+      GITHUB_AUTOSAVE_INTERVAL: ${GITHUB_AUTOSAVE_INTERVAL:-120}
     restart: unless-stopped
