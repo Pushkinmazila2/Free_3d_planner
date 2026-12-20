@@ -12,6 +12,8 @@ import {
   Download,
   Eraser,
   FilePlus,
+  FolderOpen,
+  GitBranch,
   Grid3x3,
   Layers,
   Lightbulb,
@@ -63,10 +65,13 @@ import {
   ParsedCustomObject,
 } from './utils/customObjectParser';
 import {
+  BaseboardConfig,
   calculateLedPowerSummary,
   calculateMaterialEstimates,
   CalculatorConfig,
   CalculatorScope,
+  computeBaseboardEstimate,
+  DEFAULT_BASEBOARD_CONFIG,
   DEFAULT_CALCULATOR_CONFIG,
   ledStripLengthM,
   pickStandardPsuWatts,
@@ -94,10 +99,26 @@ import {
 import { Canvas2D } from './components/Canvas2D';
 import { Preview3D } from './components/Preview3D';
 import { ObjectEditorModal } from './components/ObjectEditorModal';
+import { ProjectManagerModal } from './components/ProjectManagerModal';
 import { exportToSvg, importFromSvg } from './io/svgIO';
 import { exportToDxf, importFromDxf } from './io/dxfIO';
 import { exportToPng, importImageAsUnderlay } from './io/pngIO';
 import { exportCalculatorReportToPdf, exportToPdf, importPdfAsUnderlay } from './io/pdfIO';
+import {
+  getLastActiveProjectId,
+  hashPlanContent,
+  isOfflineStandalone,
+  loadProjectData,
+  saveLocalProject,
+  slugifyProjectName,
+} from './io/projectStorage';
+import {
+  GitHubSyncConfig,
+  buildGitHubFilePath,
+  isGitHubConfigured,
+  loadGitHubConfig,
+  saveProjectToGitHub,
+} from './io/githubSync';
 
 const EMPTY_PLAN: FloorPlanState = {
   name: 'Новая квартира',
@@ -122,7 +143,28 @@ function downloadBlob(blob: Blob, filename: string) {
 }
 
 export function App() {
-  const [plan, setPlan] = useState<FloorPlanState>(SAMPLE_APARTMENT);
+  const offlineMode = useMemo(() => isOfflineStandalone(), []);
+  const [activeProjectId, setActiveProjectId] = useState<string>(() =>
+    (!isOfflineStandalone() && getLastActiveProjectId()) || 'proj_default'
+  );
+  const [activeGithubPath, setActiveGithubPath] = useState<string | undefined>(undefined);
+  const [projectModalTab, setProjectModalTab] = useState<'projects' | 'github' | 'history' | null>(() =>
+    isOfflineStandalone() ? null : 'projects'
+  );
+  const [ghConfig, setGhConfig] = useState<GitHubSyncConfig>(() => loadGitHubConfig());
+  const [syncStatus, setSyncStatus] = useState<'local' | 'syncing' | 'synced' | 'error'>('local');
+  const lastSyncedHashRef = useRef<string>('');
+
+  const [plan, setPlan] = useState<FloorPlanState>(() => {
+    if (!isOfflineStandalone()) {
+      const lastId = getLastActiveProjectId();
+      if (lastId) {
+        const saved = loadProjectData(lastId);
+        if (saved) return saved;
+      }
+    }
+    return SAMPLE_APARTMENT;
+  });
   const [history, setHistory] = useState<FloorPlanState[]>([]);
   const [future, setFuture] = useState<FloorPlanState[]>([]);
 
@@ -222,6 +264,7 @@ export function App() {
   const [exportOptions, setExportOptions] = useState<ExportOptions>(DEFAULT_EXPORT_OPTIONS);
   const [calcOpen, setCalcOpen] = useState(false);
   const [calcConfig, setCalcConfig] = useState<CalculatorConfig>(DEFAULT_CALCULATOR_CONFIG);
+  const [baseboardConfig, setBaseboardConfig] = useState<BaseboardConfig>(DEFAULT_BASEBOARD_CONFIG);
   const [calcScope, setCalcScope] = useState<CalculatorScope>({ mode: 'all' });
   const [ledReservePercent, setLedReservePercent] = useState<number>(25);
   const [expandedRoomIdx, setExpandedRoomIdx] = useState<number | null>(0);
@@ -278,6 +321,10 @@ export function App() {
   const calcSummary = useMemo(
     () => calculateMaterialEstimates(plan, rooms, calcConfig, calcScope),
     [plan, rooms, calcConfig, calcScope]
+  );
+  const baseboardSummary = useMemo(
+    () => computeBaseboardEstimate(plan, rooms, calcScope, baseboardConfig),
+    [plan, rooms, calcScope, baseboardConfig]
   );
   const ledSummary = useMemo(
     () => calculateLedPowerSummary(plan.ledStrips || [], ledReservePercent),
@@ -787,6 +834,55 @@ export function App() {
     notify('Добавлен новый этаж');
   };
 
+  // Instant local autosave (web mode only)
+  useEffect(() => {
+    if (offlineMode) return;
+    const t = setTimeout(() => {
+      saveLocalProject(activeProjectId, plan, {
+        source: activeGithubPath ? 'github' : 'local',
+        githubPath: activeGithubPath,
+      });
+    }, 1000);
+    return () => clearTimeout(t);
+  }, [offlineMode, activeProjectId, activeGithubPath, plan]);
+
+  const commitProjectToGitHub = useCallback(
+    async (message: string) => {
+      if (offlineMode || !isGitHubConfigured(ghConfig)) return;
+      setSyncStatus('syncing');
+      try {
+        const filePath =
+          activeGithubPath || buildGitHubFilePath(ghConfig, slugifyProjectName(plan.name, activeProjectId));
+        await saveProjectToGitHub(ghConfig, filePath, plan, message);
+        const h = hashPlanContent(plan);
+        lastSyncedHashRef.current = h;
+        setActiveGithubPath(filePath);
+        saveLocalProject(activeProjectId, plan, {
+          source: 'github',
+          githubPath: filePath,
+          lastSyncedHash: h,
+        });
+        setSyncStatus('synced');
+      } catch (err) {
+        setSyncStatus('error');
+        throw err;
+      }
+    },
+    [offlineMode, ghConfig, activeGithubPath, activeProjectId, plan]
+  );
+
+  // Periodic smart GitHub autosave when changes exist
+  useEffect(() => {
+    if (offlineMode || !isGitHubConfigured(ghConfig) || !ghConfig.autosaveEnabled) return;
+    const intervalMs = Math.max(30, ghConfig.autosaveIntervalSec || 120) * 1000;
+    const timer = setInterval(() => {
+      const curHash = hashPlanContent(plan);
+      if (curHash === lastSyncedHashRef.current) return;
+      commitProjectToGitHub(`chore(autosave): Автосохранение «${plan.name || 'Проект'}»`).catch(() => {});
+    }, intervalMs);
+    return () => clearInterval(timer);
+  }, [offlineMode, ghConfig, plan, commitProjectToGitHub]);
+
   return (
     <div className="app-shell">
       <input ref={fileInputRef} type="file" style={{ display: 'none' }} onChange={handleFileImport} />
@@ -810,6 +906,40 @@ export function App() {
           <button className="btn btn-icon" onClick={redo} disabled={future.length === 0} title="Повторить (Ctrl+Y)">
             <Redo2 size={14} />
           </button>
+          {!offlineMode && (
+            <>
+              <button
+                className="btn"
+                onClick={() => setProjectModalTab('projects')}
+                title="Выбор и управление проектами"
+              >
+                <FolderOpen size={13} /> Проекты
+              </button>
+              <button
+                className="btn"
+                onClick={() => setProjectModalTab(isGitHubConfigured(ghConfig) ? 'history' : 'github')}
+                title="Сохранение в GitHub и история изменений"
+              >
+                <GitBranch size={13} />
+                <span>Git</span>
+                <span
+                  style={{
+                    width: 7,
+                    height: 7,
+                    borderRadius: '50%',
+                    background:
+                      syncStatus === 'synced'
+                        ? '#22c55e'
+                        : syncStatus === 'syncing'
+                        ? '#eab308'
+                        : syncStatus === 'error'
+                        ? '#ef4444'
+                        : '#64748b',
+                  }}
+                />
+              </button>
+            </>
+          )}
         </div>
 
         <div className="topbar-group">
@@ -3373,6 +3503,13 @@ export function App() {
                   Комната
                 </button>
                 <button
+                  className={calcScope.mode === 'rooms' ? 'active' : ''}
+                  disabled={rooms.length === 0}
+                  onClick={() => setCalcScope({ mode: 'rooms', roomIds: rooms.map((r) => r.id) })}
+                >
+                  Несколько комнат
+                </button>
+                <button
                   className={calcScope.mode === 'wall' ? 'active' : ''}
                   disabled={plan.walls.length === 0}
                   onClick={() => plan.walls[0] && setCalcScope({ mode: 'wall', wallId: plan.walls[0].id, bothSides: false })}
@@ -3380,6 +3517,43 @@ export function App() {
                   1 стена
                 </button>
               </div>
+
+              {calcScope.mode === 'rooms' && rooms.length > 0 && (
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, width: '100%' }}>
+                  {rooms.map((r, idx) => {
+                    const { name } = getRoomContents(r, plan.furniture, plan.labels);
+                    const checked = calcScope.roomIds.includes(r.id);
+                    return (
+                      <label
+                        key={r.id}
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 5,
+                          fontSize: 11,
+                          padding: '3px 8px',
+                          borderRadius: 5,
+                          background: checked ? 'var(--accent-soft)' : 'var(--bg-app)',
+                          border: checked ? '1px solid var(--accent)' : '1px solid var(--border-strong)',
+                          cursor: 'pointer',
+                        }}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={(e) => {
+                            const next = e.target.checked
+                              ? [...calcScope.roomIds, r.id]
+                              : calcScope.roomIds.filter((id) => id !== r.id);
+                            setCalcScope({ mode: 'rooms', roomIds: next });
+                          }}
+                        />
+                        <span>{name || `Помещение ${idx + 1}`} ({r.areaSqM.toFixed(1)} м²)</span>
+                      </label>
+                    );
+                  })}
+                </div>
+              )}
 
               {calcScope.mode === 'room' && rooms.length > 0 && (
                 <select
@@ -3517,26 +3691,73 @@ export function App() {
                                   primerConsumptionPerSqM: m.consumptionPerSqM ?? cfg.primerConsumptionPerSqM,
                                   primerPricePerUnit: m.pricePerUnit ?? cfg.primerPricePerUnit,
                                   primerPackVolume: m.packVolume ?? cfg.primerPackVolume,
+                                  primerPackVariants: m.packVariants,
+                                });
+                              } else if (m.materialRole === 'wallpaper' && kind === 'walls') {
+                                updateSurface({
+                                  finishMode: 'wallpaper',
+                                  finishName: m.label,
+                                  wallpaperRollWidthM: m.rollWidthM ?? 1.06,
+                                  wallpaperRollLengthM: m.rollLengthM ?? 10.05,
+                                  wallpaperPatternRepeatMm: m.patternRepeatMm ?? 0,
+                                  wallpaperRollPrice: m.price ?? 2400,
+                                  wallpaperNeedsGlue: m.needsGlue ?? true,
+                                  wallpaperGlueCoverageSqM: m.glueCoverageSqM ?? 25,
+                                  wallpaperGluePackPrice: m.gluePackPrice ?? 450,
                                 });
                               } else {
                                 updateSurface({
+                                  finishMode: 'standard',
                                   finishName: m.label,
                                   finishUnit: m.unit || cfg.finishUnit,
                                   finishLayers: m.recommendedLayers ?? cfg.finishLayers,
                                   finishConsumptionPerSqM: m.consumptionPerSqM ?? cfg.finishConsumptionPerSqM,
                                   finishPricePerUnit: m.pricePerUnit ?? cfg.finishPricePerUnit,
                                   finishPackVolume: m.packVolume ?? cfg.finishPackVolume,
+                                  finishPackVariants: m.packVariants,
                                 });
                               }
                             }}
                           >
-                            <option value="">— Выбрать добавленную краску / грунтовку —</option>
-                            {customMaterials.map((m, mIdx) => (
-                              <option key={`${m.label}_${mIdx}`} value={mIdx}>
-                                {m.materialRole === 'primer' ? 'Грунтовка' : 'Краска'}: {m.label} ({m.consumptionPerSqM} {m.unit || 'л'}/м², {m.packVolume ? `тара ${m.packVolume} ${m.unit || 'л'}, ` : ''}{m.pricePerUnit ?? 0} ₽/{m.unit || 'л'})
-                              </option>
-                            ))}
+                            <option value="">— Выбрать добавленную краску / грунтовку / обои —</option>
+                            {customMaterials
+                              .filter((m) => m.materialRole !== 'baseboard')
+                              .map((m, mIdx) => {
+                                const origIdx = customMaterials.indexOf(m);
+                                const roleLbl =
+                                  m.materialRole === 'primer'
+                                    ? 'Грунтовка'
+                                    : m.materialRole === 'wallpaper'
+                                    ? 'Обои'
+                                    : 'Краска';
+                                return (
+                                  <option key={`${m.label}_${mIdx}`} value={origIdx}>
+                                    {roleLbl}: {m.label}
+                                  </option>
+                                );
+                              })}
                           </select>
+                        </div>
+                      )}
+                      {kind === 'walls' && (
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
+                          <span style={{ fontSize: 11, color: 'var(--text-secondary)' }}>Тип отделки стен:</span>
+                          <div className="segmented">
+                            <button
+                              type="button"
+                              className={(cfg.finishMode ?? 'standard') === 'standard' ? 'active' : ''}
+                              onClick={() => updateSurface({ finishMode: 'standard' })}
+                            >
+                              Краска / штукатурка
+                            </button>
+                            <button
+                              type="button"
+                              className={cfg.finishMode === 'wallpaper' ? 'active' : ''}
+                              onClick={() => updateSurface({ finishMode: 'wallpaper' })}
+                            >
+                              Обои + клей
+                            </button>
+                          </div>
                         </div>
                       )}
                       <div style={{ display: 'grid', gridTemplateColumns: '1.1fr 0.7fr 0.9fr 0.9fr 0.8fr 1.1fr', gap: 6, alignItems: 'center', fontSize: 11 }}>
@@ -3596,7 +3817,12 @@ export function App() {
                         <div style={{ textAlign: 'right' }}>
                           <div className="mono">{res.primerAmount.toFixed(1)} л</div>
                           <div className="mono" style={{ color: 'var(--text-secondary)' }}>{formatPrice(res.primerCost, 'RUB')}</div>
-                          {res.primerPacks !== undefined && (
+                          {res.primerOptimal ? (
+                            <div style={{ fontSize: 10, color: res.primerOptimal.remainder > 0.05 ? '#fbbf24' : 'var(--accent)' }}>
+                              {res.primerOptimal.summaryText}
+                              {res.primerOptimal.remainder > 0.05 ? ` (ост. ${res.primerOptimal.remainder.toFixed(1)} л)` : ''}
+                            </div>
+                          ) : res.primerPacks !== undefined && (
                             <div style={{ fontSize: 10, color: res.primerRemainder && res.primerRemainder > 0.05 ? '#fbbf24' : 'var(--accent)' }}>
                               {res.primerPacks} вед. × {cfg.primerPackVolume} л
                               {res.primerRemainder !== undefined && res.primerRemainder > 0.05
@@ -3606,6 +3832,105 @@ export function App() {
                           )}
                         </div>
 
+                        {kind === 'walls' && cfg.finishMode === 'wallpaper' ? (
+                          <>
+                            <span style={{ color: 'var(--text-secondary)', fontWeight: 600 }}>Обои ({cfg.finishName})</span>
+                            <label style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                              <span style={{ color: 'var(--text-muted)' }}>Ширина (м)</span>
+                              <input
+                                className="field-input"
+                                style={{ width: '100%', height: 26 }}
+                                type="number"
+                                step={0.01}
+                                min={0.2}
+                                value={cfg.wallpaperRollWidthM ?? 1.06}
+                                onChange={(e) => updateSurface({ wallpaperRollWidthM: Math.max(0.2, Number(e.target.value) || 1.06) })}
+                              />
+                            </label>
+                            <label style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                              <span style={{ color: 'var(--text-muted)' }}>Длина (м)</span>
+                              <input
+                                className="field-input"
+                                style={{ width: '100%', height: 26 }}
+                                type="number"
+                                step={0.05}
+                                min={1}
+                                value={cfg.wallpaperRollLengthM ?? 10.05}
+                                onChange={(e) => updateSurface({ wallpaperRollLengthM: Math.max(1, Number(e.target.value) || 10.05) })}
+                              />
+                            </label>
+                            <label style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                              <span style={{ color: 'var(--text-muted)' }}>Раппорт (мм)</span>
+                              <input
+                                className="field-input"
+                                style={{ width: '100%', height: 26 }}
+                                type="number"
+                                step={10}
+                                min={0}
+                                value={cfg.wallpaperPatternRepeatMm ?? 0}
+                                onChange={(e) => updateSurface({ wallpaperPatternRepeatMm: Math.max(0, Number(e.target.value) || 0) })}
+                              />
+                            </label>
+                            <label style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                              <span style={{ color: 'var(--text-muted)' }}>Цена рулона</span>
+                              <input
+                                className="field-input"
+                                style={{ width: '100%', height: 26 }}
+                                type="number"
+                                step={50}
+                                min={0}
+                                value={cfg.wallpaperRollPrice ?? 2400}
+                                onChange={(e) => updateSurface({ wallpaperRollPrice: Math.max(0, Number(e.target.value) || 0) })}
+                              />
+                            </label>
+                            <div style={{ textAlign: 'right' }}>
+                              <div className="mono">{res.wallpaperRolls ?? 0} рул.</div>
+                              <div className="mono" style={{ color: 'var(--text-secondary)' }}>{formatPrice(res.wallpaperCost ?? 0, 'RUB')}</div>
+                            </div>
+
+                            <label style={{ display: 'flex', alignItems: 'center', gap: 4, color: 'var(--text-secondary)', fontWeight: 600, cursor: 'pointer' }}>
+                              <input
+                                type="checkbox"
+                                checked={cfg.wallpaperNeedsGlue !== false}
+                                onChange={(e) => updateSurface({ wallpaperNeedsGlue: e.target.checked })}
+                              />
+                              <span>Клей</span>
+                            </label>
+                            <label style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                              <span style={{ color: 'var(--text-muted)' }}>м² / пачка</span>
+                              <input
+                                className="field-input"
+                                style={{ width: '100%', height: 26 }}
+                                type="number"
+                                step={1}
+                                min={1}
+                                disabled={cfg.wallpaperNeedsGlue === false}
+                                value={cfg.wallpaperGlueCoverageSqM ?? 25}
+                                onChange={(e) => updateSurface({ wallpaperGlueCoverageSqM: Math.max(1, Number(e.target.value) || 25) })}
+                              />
+                            </label>
+                            <label style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                              <span style={{ color: 'var(--text-muted)' }}>Цена пачки</span>
+                              <input
+                                className="field-input"
+                                style={{ width: '100%', height: 26 }}
+                                type="number"
+                                step={50}
+                                min={0}
+                                disabled={cfg.wallpaperNeedsGlue === false}
+                                value={cfg.wallpaperGluePackPrice ?? 450}
+                                onChange={(e) => updateSurface({ wallpaperGluePackPrice: Math.max(0, Number(e.target.value) || 0) })}
+                              />
+                            </label>
+                            <div />
+                            <div />
+                            <div style={{ textAlign: 'right' }}>
+                              <div className="mono">{res.gluePacks ?? 0} пач.</div>
+                              <div className="mono" style={{ color: 'var(--text-secondary)' }}>{formatPrice(res.glueCost ?? 0, 'RUB')}</div>
+                            </div>
+                          </>
+                        ) : (
+                          <>
                         <span style={{ color: 'var(--text-secondary)', fontWeight: 600 }}>{cfg.finishName}</span>
                         <label style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
                           <span style={{ color: 'var(--text-muted)' }}>Слоёв</span>
@@ -3662,7 +3987,12 @@ export function App() {
                         <div style={{ textAlign: 'right' }}>
                           <div className="mono">{res.finishAmount.toFixed(1)} {cfg.finishUnit}</div>
                           <div className="mono" style={{ color: 'var(--text-secondary)' }}>{formatPrice(res.finishCost, 'RUB')}</div>
-                          {res.finishPacks !== undefined && (
+                          {res.finishOptimal ? (
+                            <div style={{ fontSize: 10, color: res.finishOptimal.remainder > 0.05 ? '#fbbf24' : 'var(--accent)' }}>
+                              {res.finishOptimal.summaryText}
+                              {res.finishOptimal.remainder > 0.05 ? ` (ост. ${res.finishOptimal.remainder.toFixed(1)} ${cfg.finishUnit})` : ''}
+                            </div>
+                          ) : res.finishPacks !== undefined && (
                             <div style={{ fontSize: 10, color: res.finishRemainder && res.finishRemainder > 0.05 ? '#fbbf24' : 'var(--accent)' }}>
                               {res.finishPacks} уп. × {cfg.finishPackVolume} {cfg.finishUnit}
                               {res.finishRemainder !== undefined && res.finishRemainder > 0.05
@@ -3671,12 +4001,136 @@ export function App() {
                             </div>
                           )}
                         </div>
+                          </>
+                        )}
                       </div>
                       </>
                     )}
                   </div>
                 );
               })}
+            </div>
+
+            {/* Baseboard (Плинтус) Calculator Section */}
+            <div
+              style={{
+                background: 'var(--bg-panel-elevated)',
+                border: '1px solid var(--border-strong)',
+                borderRadius: 8,
+                padding: 10,
+                opacity: baseboardConfig.enabled ? 1 : 0.6,
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 8,
+              }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 700, cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    checked={baseboardConfig.enabled}
+                    onChange={(e) => setBaseboardConfig((prev) => ({ ...prev, enabled: e.target.checked }))}
+                  />
+                  <span>Плинтус</span>
+                  {baseboardConfig.enabled && (
+                    <span className="mono" style={{ fontSize: 12, color: 'var(--accent)' }}>
+                      ({baseboardSummary.netPerimeterM.toFixed(2)} м)
+                    </span>
+                  )}
+                </label>
+                <span className="mono" style={{ fontWeight: 700, color: 'var(--success)' }}>
+                  {formatPrice(baseboardSummary.totalCost, 'RUB')}
+                </span>
+              </div>
+
+              {baseboardConfig.enabled && (
+                <>
+                  {customMaterials.some((m) => m.materialRole === 'baseboard') && (
+                    <select
+                      className="select-ctrl"
+                      style={{ height: 26, fontSize: 11 }}
+                      value=""
+                      onChange={(e) => {
+                        const m = customMaterials[Number(e.target.value)];
+                        if (!m) return;
+                        setBaseboardConfig((prev) => ({
+                          ...prev,
+                          name: m.label,
+                          plankLengthM: m.plankLengthM ?? prev.plankLengthM,
+                          pricePerPlank: m.price ?? prev.pricePerPlank,
+                        }));
+                      }}
+                    >
+                      <option value="">— Выбрать добавленный плинтус —</option>
+                      {customMaterials.map((m, idx) =>
+                        m.materialRole === 'baseboard' ? (
+                          <option key={`${m.label}_${idx}`} value={idx}>
+                            {m.label} ({m.plankLengthM ?? 2.4} м, {m.price ?? 0} ₽)
+                          </option>
+                        ) : null
+                      )}
+                    </select>
+                  )}
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr 1.2fr', gap: 8, alignItems: 'center', fontSize: 11 }}>
+                    <label style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                      <span style={{ color: 'var(--text-muted)' }}>Длина планки (м)</span>
+                      <input
+                        className="field-input"
+                        style={{ width: '100%', height: 26 }}
+                        type="number"
+                        step={0.1}
+                        min={0.5}
+                        value={baseboardConfig.plankLengthM}
+                        onChange={(e) =>
+                          setBaseboardConfig((prev) => ({ ...prev, plankLengthM: Math.max(0.5, Number(e.target.value) || 2.4) }))
+                        }
+                      />
+                    </label>
+                    <label style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                      <span style={{ color: 'var(--text-muted)' }}>Цена планки (₽)</span>
+                      <input
+                        className="field-input"
+                        style={{ width: '100%', height: 26 }}
+                        type="number"
+                        step={10}
+                        min={0}
+                        value={baseboardConfig.pricePerPlank}
+                        onChange={(e) =>
+                          setBaseboardConfig((prev) => ({ ...prev, pricePerPlank: Math.max(0, Number(e.target.value) || 0) }))
+                        }
+                      />
+                    </label>
+                    <label style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                      <span style={{ color: 'var(--text-muted)' }}>Запас (%)</span>
+                      <input
+                        className="field-input"
+                        style={{ width: '100%', height: 26 }}
+                        type="number"
+                        step={1}
+                        min={0}
+                        value={baseboardConfig.reservePercent}
+                        onChange={(e) =>
+                          setBaseboardConfig((prev) => ({ ...prev, reservePercent: Math.max(0, Number(e.target.value) || 0) }))
+                        }
+                      />
+                    </label>
+                    <div style={{ textAlign: 'right' }}>
+                      <div className="mono">{baseboardSummary.planksNeeded} планок</div>
+                      <div style={{ fontSize: 10, color: 'var(--text-secondary)' }}>
+                        с запасом {baseboardSummary.withReserveM.toFixed(1)} м (ост. {baseboardSummary.remainderM.toFixed(1)} м)
+                      </div>
+                    </div>
+                  </div>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, cursor: 'pointer' }}>
+                    <input
+                      type="checkbox"
+                      checked={baseboardConfig.subtractDoors}
+                      onChange={(e) => setBaseboardConfig((prev) => ({ ...prev, subtractDoors: e.target.checked }))}
+                    />
+                    <span>Вычитать ширину дверных проёмов</span>
+                  </label>
+                </>
+              )}
             </div>
 
             {/* LED Strip & PSU Calculator Section */}
@@ -3858,6 +4312,8 @@ export function App() {
                       scope: calcScope,
                       config: calcConfig,
                       summary: calcSummary,
+                      baseboardConfig,
+                      baseboardSummary,
                       ledSummary,
                       electricalSummary,
                     })
@@ -3919,6 +4375,71 @@ export function App() {
             setObjectEditorOpen(false);
             setEditingPlanFurnitureId(null);
           }}
+        />
+      )}
+
+      {!offlineMode && projectModalTab !== null && (
+        <ProjectManagerModal
+          initialTab={projectModalTab}
+          canClose={true}
+          activeProjectId={activeProjectId}
+          activeProjectName={plan.name}
+          activeGithubPath={activeGithubPath}
+          ghConfig={ghConfig}
+          onChangeGhConfig={setGhConfig}
+          onSelectLocalProject={(id, loadedPlan) => {
+            setActiveProjectId(id);
+            setActiveGithubPath(undefined);
+            setPlan(loadedPlan);
+            setHistory([]);
+            setFuture([]);
+            setSelection([]);
+            lastSyncedHashRef.current = '';
+            setProjectModalTab(null);
+            notify(`Открыт проект «${loadedPlan.name}»`);
+          }}
+          onSelectRemoteProject={(id, path, loadedPlan) => {
+            setActiveProjectId(id);
+            setActiveGithubPath(path);
+            setPlan(loadedPlan);
+            setHistory([]);
+            setFuture([]);
+            setSelection([]);
+            lastSyncedHashRef.current = hashPlanContent(loadedPlan);
+            saveLocalProject(id, loadedPlan, { source: 'github', githubPath: path });
+            setSyncStatus('synced');
+            setProjectModalTab(null);
+            notify(`Загружен из Git: «${loadedPlan.name}»`);
+          }}
+          onCreateNewProject={(name) => {
+            const newId = uid('proj');
+            const fresh: FloorPlanState = { ...EMPTY_PLAN, name };
+            setActiveProjectId(newId);
+            setActiveGithubPath(undefined);
+            setPlan(fresh);
+            setHistory([]);
+            setFuture([]);
+            setSelection([]);
+            lastSyncedHashRef.current = '';
+            saveLocalProject(newId, fresh, { source: 'local' });
+            setProjectModalTab(null);
+            notify(`Создан проект «${name}»`);
+          }}
+          onCreateDemoProject={() => {
+            const newId = uid('proj');
+            setActiveProjectId(newId);
+            setActiveGithubPath(undefined);
+            setPlan(SAMPLE_APARTMENT);
+            setHistory([]);
+            setFuture([]);
+            setSelection([]);
+            lastSyncedHashRef.current = '';
+            saveLocalProject(newId, SAMPLE_APARTMENT, { source: 'local' });
+            setProjectModalTab(null);
+            notify('Открыта демо-квартира');
+          }}
+          onCommitNow={commitProjectToGitHub}
+          onClose={() => setProjectModalTab(null)}
         />
       )}
 

@@ -41,22 +41,52 @@ Return ONLY valid JSON matching:
   "currency": "RUB"
 }
 
-3) If the item is a paint, primer, or finish material (краска / грунтовка / покрытие):
+3) If the item is a paint, primer, wallpaper, or baseboard (краска / грунтовка / обои / плинтус):
 Return ONLY valid JSON matching:
+- Paint or primer:
 {
   "type": "material",
   "materialRole": "paint",
   "surface": "walls",
-  "name": "Dulux Vinyl Matt 5L",
+  "name": "Dulux Vinyl Matt",
   "consumptionPerSqM": 0.12,
   "recommendedLayers": 2,
   "packVolume": 5,
   "unit": "л",
   "price": 3200,
   "pricePerUnit": 640,
+  "packVariants": [
+    { "volume": 1, "price": 850 },
+    { "volume": 5, "price": 3200 }
+  ],
   "currency": "RUB"
 }
-(Always extract the bucket/can/pack volume into "packVolume" in liters/kg/m² and total bucket price into "price"; "materialRole": "paint" or "primer"; "surface": "walls", "ceiling", or "floor"; "consumptionPerSqM": liters/units per 1 m² per 1 layer).`;
+- Wallpaper (обои + клей при необходимости):
+{
+  "type": "material",
+  "materialRole": "wallpaper",
+  "surface": "walls",
+  "name": "Виниловые обои 1.06x10м",
+  "rollWidthM": 1.06,
+  "rollLengthM": 10.05,
+  "patternRepeatMm": 640,
+  "needsGlue": true,
+  "glueCoverageSqM": 25,
+  "gluePackPrice": 450,
+  "price": 2400,
+  "currency": "RUB"
+}
+- Baseboard (плинтус):
+{
+  "type": "material",
+  "materialRole": "baseboard",
+  "name": "Плинтус МДФ 80мм",
+  "plankLengthM": 2.4,
+  "heightMm": 80,
+  "price": 690,
+  "currency": "RUB"
+}
+(Check the product page for ALL available container/bucket sizes and their prices for paint/primer; for wallpaper extract roll width/length in meters, pattern repeat in mm, roll price, and whether glue is needed).`;
 
 export const CABINET_AI_PROMPT = `Design a detailed kitchen cabinet or modular furniture assembly for a 3D CAD Object Editor, including all structural panels ("parts") and screw/hinge/dowel drilling holes ("holes") in millimeters (mm).
 
@@ -84,6 +114,11 @@ Rules:
 - "offsetZ" and "z" are heights from the floor (0 = floor).
 - "axis" for holes is "x", "y", or "z".`;
 
+export interface MaterialPackVariant {
+  volume: number;
+  price: number;
+}
+
 export interface ParsedCustomObject extends FurnitureCatalogEntry {
   kind?: 'object' | 'led' | 'material';
   color?: string;
@@ -100,13 +135,23 @@ export interface ParsedCustomObject extends FurnitureCatalogEntry {
   brightnessPercent?: number;
   pricePerMeter?: number;
   // Material-specific fields when kind === 'material'
-  materialRole?: 'paint' | 'primer';
+  materialRole?: 'paint' | 'primer' | 'wallpaper' | 'baseboard';
   surface?: 'walls' | 'ceiling' | 'floor';
   consumptionPerSqM?: number;
   recommendedLayers?: number;
   packVolume?: number;
+  packVariants?: MaterialPackVariant[];
   unit?: string;
   pricePerUnit?: number;
+  // Wallpaper fields
+  rollWidthM?: number;
+  rollLengthM?: number;
+  patternRepeatMm?: number;
+  needsGlue?: boolean;
+  glueCoverageSqM?: number;
+  gluePackPrice?: number;
+  // Baseboard fields
+  plankLengthM?: number;
 }
 
 function clampInt(val: unknown, min: number, max: number, fallback: number): number {
@@ -171,17 +216,77 @@ export function parseCustomObjectJson(raw: string): ParsedCustomObject[] {
       ? obj.currency.trim().toUpperCase().slice(0, 6)
       : price !== undefined ? 'RUB' : undefined;
 
+    const rawRole = String(obj.materialRole || '').toLowerCase();
     const isMaterial =
       String(obj.type || '').toLowerCase() === 'material' ||
-      obj.materialRole === 'paint' ||
-      obj.materialRole === 'primer';
+      rawRole === 'paint' ||
+      rawRole === 'primer' ||
+      rawRole === 'wallpaper' ||
+      rawRole === 'baseboard';
 
     if (isMaterial) {
-      const materialRole: 'paint' | 'primer' =
-        String(obj.materialRole || '').toLowerCase() === 'primer' ? 'primer' : 'paint';
+      const materialRole: 'paint' | 'primer' | 'wallpaper' | 'baseboard' =
+        rawRole === 'primer'
+          ? 'primer'
+          : rawRole === 'wallpaper'
+          ? 'wallpaper'
+          : rawRole === 'baseboard'
+          ? 'baseboard'
+          : 'paint';
       const rawSurface = String(obj.surface || 'walls').toLowerCase();
       const surface: 'walls' | 'ceiling' | 'floor' =
         rawSurface === 'ceiling' ? 'ceiling' : rawSurface === 'floor' ? 'floor' : 'walls';
+
+      if (materialRole === 'wallpaper') {
+        const rollWidthM = Math.max(0.2, Number(obj.rollWidthM ?? obj.widthM) || 1.06);
+        const rollLengthM = Math.max(1, Number(obj.rollLengthM ?? obj.lengthM) || 10.05);
+        const patternRepeatMm = Math.max(0, Number(obj.patternRepeatMm ?? obj.rapportMm) || 0);
+        const needsGlue = obj.needsGlue !== undefined ? Boolean(obj.needsGlue) : true;
+        const glueCoverageSqM = Math.max(1, Number(obj.glueCoverageSqM) || 25);
+        const gluePackPrice = Math.max(0, Number(obj.gluePackPrice) || 450);
+        results.push({
+          kind: 'material',
+          symbol: 'custom_rect',
+          label: name || 'Обои',
+          category: 'Мои объекты',
+          width: 300,
+          depth: 300,
+          height: 400,
+          color: parseHexColor(obj.color, '#e2e8f0'),
+          materialRole: 'wallpaper',
+          surface: 'walls',
+          rollWidthM,
+          rollLengthM,
+          patternRepeatMm,
+          needsGlue,
+          glueCoverageSqM,
+          gluePackPrice,
+          price,
+          currency,
+        });
+        continue;
+      }
+
+      if (materialRole === 'baseboard') {
+        const plankLengthM = Math.max(0.5, Number(obj.plankLengthM ?? obj.lengthM) || 2.4);
+        const heightMm = clampInt(obj.heightMm ?? obj.height, 20, 300, 80);
+        results.push({
+          kind: 'material',
+          symbol: 'custom_rect',
+          label: name || 'Плинтус',
+          category: 'Мои объекты',
+          width: Math.round(plankLengthM * 1000),
+          depth: 20,
+          height: heightMm,
+          color: parseHexColor(obj.color, '#e2e8f0'),
+          materialRole: 'baseboard',
+          plankLengthM,
+          price,
+          pricePerUnit: price !== undefined ? Math.round(price / plankLengthM) : undefined,
+          currency,
+        });
+        continue;
+      }
       const coverage = Number(obj.coverageSqMPerLiter ?? obj.coverage);
       const consumptionPerSqM =
         obj.consumptionPerSqM !== undefined && Number(obj.consumptionPerSqM) > 0
@@ -192,13 +297,35 @@ export function parseCustomObjectJson(raw: string): ParsedCustomObject[] {
           ? 0.15
           : 0.12;
       const recommendedLayers = clampInt(obj.recommendedLayers ?? obj.layers, 1, 10, materialRole === 'primer' ? 1 : 2);
-      const packVolume = obj.packVolume !== undefined && Number(obj.packVolume) > 0 ? Number(obj.packVolume) : undefined;
+      const packVariants: MaterialPackVariant[] = [];
+      if (Array.isArray(obj.packVariants)) {
+        for (const pv of obj.packVariants) {
+          if (!pv || typeof pv !== 'object') continue;
+          const pvo = pv as Record<string, unknown>;
+          const v = Number(pvo.volume);
+          const p = Number(pvo.price);
+          if (Number.isFinite(v) && v > 0 && Number.isFinite(p) && p >= 0) {
+            packVariants.push({ volume: v, price: p });
+          }
+        }
+      }
+      const packVolume =
+        obj.packVolume !== undefined && Number(obj.packVolume) > 0
+          ? Number(obj.packVolume)
+          : packVariants[0]?.volume;
+      if (packVolume && price !== undefined && !packVariants.some((x) => Math.abs(x.volume - packVolume) < 1e-3)) {
+        packVariants.push({ volume: packVolume, price });
+      }
+      packVariants.sort((a, b) => a.volume - b.volume);
+
       const unit = typeof obj.unit === 'string' && obj.unit.trim() ? obj.unit.trim().slice(0, 8) : 'л';
       const pricePerUnit =
         obj.pricePerUnit !== undefined && Number.isFinite(Number(obj.pricePerUnit))
           ? Math.max(0, Number(obj.pricePerUnit))
           : price !== undefined && packVolume
           ? Math.round(price / packVolume)
+          : packVariants[0]
+          ? Math.round(packVariants[0].price / packVariants[0].volume)
           : price;
 
       results.push({
@@ -215,6 +342,7 @@ export function parseCustomObjectJson(raw: string): ParsedCustomObject[] {
         consumptionPerSqM,
         recommendedLayers,
         packVolume,
+        packVariants: packVariants.length > 0 ? packVariants : undefined,
         unit,
         pricePerUnit,
         price,

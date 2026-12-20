@@ -1,9 +1,11 @@
 import { DetectedRoom, FloorPlanState, LedStrip } from '../types/cad';
+import { MaterialPackVariant } from './customObjectParser';
 import { getOpeningWorldGeometry, pointInPolygon, wallLength } from './geometry';
 
 export type CalculatorScope =
   | { mode: 'all' }
   | { mode: 'room'; roomId: string }
+  | { mode: 'rooms'; roomIds: string[] }
   | { mode: 'wall'; wallId: string; bothSides: boolean };
 
 export type SurfaceKind = 'walls' | 'ceiling' | 'floor';
@@ -15,12 +17,50 @@ export interface SurfaceMaterialConfig {
   primerConsumptionPerSqM: number; // liters per m² per layer
   primerPricePerUnit: number; // currency per liter
   primerPackVolume?: number; // liters per bucket/can
+  primerPackVariants?: MaterialPackVariant[];
+  finishMode?: 'standard' | 'wallpaper';
   finishName: string;
   finishUnit: string; // e.g. 'л' or 'м²'
   finishLayers: number;
   finishConsumptionPerSqM: number; // units per m² per layer
   finishPricePerUnit: number; // currency per unit
   finishPackVolume?: number; // units per bucket/pack
+  finishPackVariants?: MaterialPackVariant[];
+  // Wallpaper-specific settings (when finishMode === 'wallpaper')
+  wallpaperRollWidthM?: number;
+  wallpaperRollLengthM?: number;
+  wallpaperPatternRepeatMm?: number;
+  wallpaperRollPrice?: number;
+  wallpaperNeedsGlue?: boolean;
+  wallpaperGlueCoverageSqM?: number;
+  wallpaperGluePackPrice?: number;
+}
+
+export interface BaseboardConfig {
+  enabled: boolean;
+  name: string;
+  plankLengthM: number;
+  pricePerPlank: number;
+  subtractDoors: boolean;
+  reservePercent: number;
+}
+
+export const DEFAULT_BASEBOARD_CONFIG: BaseboardConfig = {
+  enabled: false,
+  name: 'Плинтус (2.4 м)',
+  plankLengthM: 2.4,
+  pricePerPlank: 690,
+  subtractDoors: true,
+  reservePercent: 5,
+};
+
+export interface BaseboardEstimate {
+  enabled: boolean;
+  netPerimeterM: number;
+  withReserveM: number;
+  planksNeeded: number;
+  remainderM: number;
+  totalCost: number;
 }
 
 export type CalculatorConfig = Record<SurfaceKind, SurfaceMaterialConfig>;
@@ -109,7 +149,39 @@ export function computePlanSurfaceAreas(
     }
     const grossWallAreaSqM = room.perimeterM * avgWallHeightM;
     // Subtract openings that sit on walls adjacent to this room (within 300mm of room polygon)
-    const openingsAreaSqM = plan.openings.reduce((sum, op) => {
+    if (scope.mode === 'rooms') {
+    const selectedRooms = rooms.filter((r) => scope.roomIds.includes(r.id));
+    if (selectedRooms.length === 0) {
+      return { floorAreaSqM: 0, ceilingAreaSqM: 0, grossWallAreaSqM: 0, openingsAreaSqM: 0, netWallAreaSqM: 0 };
+    }
+    let floorAreaSqM = 0;
+    let grossWallAreaSqM = 0;
+    let openingsAreaSqM = 0;
+    for (const room of selectedRooms) {
+      floorAreaSqM += room.areaSqM;
+      grossWallAreaSqM += room.perimeterM * avgWallHeightM;
+      openingsAreaSqM += plan.openings.reduce((sum, op) => {
+        const w = plan.walls.find((x) => x.id === op.wallId);
+        if (!w) return sum;
+        const g = getOpeningWorldGeometry(op, w);
+        const probeA = { x: g.cx + g.nx * 250, y: g.cy + g.ny * 250 };
+        const probeB = { x: g.cx - g.nx * 250, y: g.cy - g.ny * 250 };
+        if (pointInPolygon(probeA, room.points) || pointInPolygon(probeB, room.points)) {
+          return sum + (op.width / 1000) * (op.height / 1000);
+        }
+        return sum;
+      }, 0);
+    }
+    return {
+      floorAreaSqM,
+      ceilingAreaSqM: floorAreaSqM,
+      grossWallAreaSqM,
+      openingsAreaSqM,
+      netWallAreaSqM: Math.max(0, grossWallAreaSqM - openingsAreaSqM),
+    };
+  }
+
+  const openingsAreaSqM = plan.openings.reduce((sum, op) => {
       const w = plan.walls.find((x) => x.id === op.wallId);
       if (!w) return sum;
       const g = getOpeningWorldGeometry(op, w);
@@ -142,6 +214,38 @@ export function computePlanSurfaceAreas(
     );
   }
 
+  if (scope.mode === 'rooms') {
+    const selectedRooms = rooms.filter((r) => scope.roomIds.includes(r.id));
+    if (selectedRooms.length === 0) {
+      return { floorAreaSqM: 0, ceilingAreaSqM: 0, grossWallAreaSqM: 0, openingsAreaSqM: 0, netWallAreaSqM: 0 };
+    }
+    let floorAreaSqM = 0;
+    let grossWallAreaSqM = 0;
+    let openingsAreaSqM = 0;
+    for (const room of selectedRooms) {
+      floorAreaSqM += room.areaSqM;
+      grossWallAreaSqM += room.perimeterM * avgWallHeightM;
+      openingsAreaSqM += plan.openings.reduce((sum, op) => {
+        const w = plan.walls.find((x) => x.id === op.wallId);
+        if (!w) return sum;
+        const g = getOpeningWorldGeometry(op, w);
+        const probeA = { x: g.cx + g.nx * 250, y: g.cy + g.ny * 250 };
+        const probeB = { x: g.cx - g.nx * 250, y: g.cy - g.ny * 250 };
+        if (pointInPolygon(probeA, room.points) || pointInPolygon(probeB, room.points)) {
+          return sum + (op.width / 1000) * (op.height / 1000);
+        }
+        return sum;
+      }, 0);
+    }
+    return {
+      floorAreaSqM,
+      ceilingAreaSqM: floorAreaSqM,
+      grossWallAreaSqM,
+      openingsAreaSqM,
+      netWallAreaSqM: Math.max(0, grossWallAreaSqM - openingsAreaSqM),
+    };
+  }
+
   const openingsAreaSqM = plan.openings.reduce(
     (sum, op) => sum + (op.width / 1000) * (op.height / 1000),
     0
@@ -158,6 +262,78 @@ export function computePlanSurfaceAreas(
   };
 }
 
+export interface OptimalPackPlan {
+  items: Array<{ volume: number; price: number; count: number }>;
+  totalVolume: number;
+  totalCost: number;
+  remainder: number;
+  summaryText: string;
+}
+
+export function pickOptimalPackCombination(
+  amount: number,
+  variants: MaterialPackVariant[] | undefined,
+  unit = 'л'
+): OptimalPackPlan | undefined {
+  if (amount <= 0 || !variants || variants.length === 0) return undefined;
+  const sorted = [...variants]
+    .filter((v) => v.volume > 0 && v.price >= 0)
+    .sort((a, b) => b.volume - a.volume);
+  if (sorted.length === 0) return undefined;
+
+  // Pre-allocate bulk using the cheapest-per-liter large container if amount >> maxVol
+  const maxVol = sorted[0].volume;
+  const bestRatioVar = [...sorted].sort((a, b) => a.price / a.volume - b.price / b.volume)[0];
+  let baseCount = 0;
+  let remAmount = amount;
+  if (amount > maxVol * 3) {
+    baseCount = Math.floor((amount - maxVol * 2) / bestRatioVar.volume);
+    remAmount = amount - baseCount * bestRatioVar.volume;
+  }
+
+  let bestCost = Infinity;
+  let bestRem = Infinity;
+  let bestCounts: number[] = new Array(sorted.length).fill(0);
+
+  const curCounts = new Array(sorted.length).fill(0);
+  const search = (idx: number, covered: number, cost: number) => {
+    if (cost > bestCost + 1e-6) return;
+    if (covered >= remAmount - 1e-4) {
+      const rem = Math.max(0, covered - remAmount);
+      if (cost < bestCost - 1e-6 || (Math.abs(cost - bestCost) < 1e-6 && rem < bestRem)) {
+        bestCost = cost;
+        bestRem = rem;
+        bestCounts = [...curCounts];
+      }
+      return;
+    }
+    if (idx >= sorted.length) return;
+    const v = sorted[idx];
+    const maxN = Math.ceil((remAmount - covered) / v.volume);
+    for (let n = maxN; n >= 0; n--) {
+      curCounts[idx] = n;
+      search(idx + 1, covered + n * v.volume, cost + n * v.price);
+    }
+    curCounts[idx] = 0;
+  };
+  search(0, 0, 0);
+
+  const items: Array<{ volume: number; price: number; count: number }> = [];
+  let totalVolume = 0;
+  let totalCost = 0;
+  sorted.forEach((v, i) => {
+    const count = bestCounts[i] + (v === bestRatioVar ? baseCount : 0);
+    if (count > 0) {
+      items.push({ volume: v.volume, price: v.price, count });
+      totalVolume += count * v.volume;
+      totalCost += count * v.price;
+    }
+  });
+  const remainder = Math.max(0, totalVolume - amount);
+  const summaryText = items.map((it) => `${it.count}×${it.volume} ${unit}`).join(' + ');
+  return { items, totalVolume, totalCost, remainder, summaryText };
+}
+
 export interface SurfaceCostResult {
   kind: SurfaceKind;
   label: string;
@@ -167,10 +343,16 @@ export interface SurfaceCostResult {
   primerCost: number;
   primerPacks?: number;
   primerRemainder?: number;
+  primerOptimal?: OptimalPackPlan;
   finishAmount: number;
   finishCost: number;
   finishPacks?: number;
   finishRemainder?: number;
+  finishOptimal?: OptimalPackPlan;
+  wallpaperRolls?: number;
+  wallpaperCost?: number;
+  gluePacks?: number;
+  glueCost?: number;
   totalCost: number;
 }
 
@@ -203,26 +385,66 @@ export function calculateMaterialEstimates(
       const cfg = config[kind];
       const area = cfg.enabled ? areaByKind[kind] : 0;
       const primerAmount = area * cfg.primerLayers * cfg.primerConsumptionPerSqM;
-      const primerCost = primerAmount * cfg.primerPricePerUnit;
+      const primerOptimal = pickOptimalPackCombination(primerAmount, cfg.primerPackVariants, 'л');
+      const primerCost = primerOptimal ? primerOptimal.totalCost : primerAmount * cfg.primerPricePerUnit;
       const primerPacks =
-        cfg.primerPackVolume && cfg.primerPackVolume > 0 && primerAmount > 0
+        primerOptimal
+          ? primerOptimal.items.reduce((acc, x) => acc + x.count, 0)
+          : cfg.primerPackVolume && cfg.primerPackVolume > 0 && primerAmount > 0
           ? Math.ceil(primerAmount / cfg.primerPackVolume)
           : undefined;
       const primerRemainder =
-        primerPacks !== undefined && cfg.primerPackVolume
+        primerOptimal
+          ? primerOptimal.remainder
+          : primerPacks !== undefined && cfg.primerPackVolume
           ? Math.max(0, primerPacks * cfg.primerPackVolume - primerAmount)
           : undefined;
 
-      const finishAmount = area * cfg.finishLayers * cfg.finishConsumptionPerSqM;
-      const finishCost = finishAmount * cfg.finishPricePerUnit;
-      const finishPacks =
-        cfg.finishPackVolume && cfg.finishPackVolume > 0 && finishAmount > 0
+      const isWallpaper = kind === 'walls' && cfg.finishMode === 'wallpaper';
+      let finishAmount = area * cfg.finishLayers * cfg.finishConsumptionPerSqM;
+      let finishOptimal = isWallpaper ? undefined : pickOptimalPackCombination(finishAmount, cfg.finishPackVariants, cfg.finishUnit);
+      let finishCost = finishOptimal ? finishOptimal.totalCost : finishAmount * cfg.finishPricePerUnit;
+      let finishPacks =
+        finishOptimal
+          ? finishOptimal.items.reduce((acc, x) => acc + x.count, 0)
+          : cfg.finishPackVolume && cfg.finishPackVolume > 0 && finishAmount > 0
           ? Math.ceil(finishAmount / cfg.finishPackVolume)
           : undefined;
-      const finishRemainder =
-        finishPacks !== undefined && cfg.finishPackVolume
+      let finishRemainder =
+        finishOptimal
+          ? finishOptimal.remainder
+          : finishPacks !== undefined && cfg.finishPackVolume
           ? Math.max(0, finishPacks * cfg.finishPackVolume - finishAmount)
           : undefined;
+      let wallpaperRolls: number | undefined;
+      let wallpaperCost: number | undefined;
+      let gluePacks: number | undefined;
+      let glueCost: number | undefined;
+
+      if (isWallpaper) {
+        const avgH =
+          plan.walls.length > 0
+            ? plan.walls.reduce((s, w) => s + w.height, 0) / plan.walls.length / 1000
+            : 2.7;
+        const rollW = Math.max(0.2, cfg.wallpaperRollWidthM ?? 1.06);
+        const rollL = Math.max(1, cfg.wallpaperRollLengthM ?? 10.05);
+        const repeatM = Math.max(0, (cfg.wallpaperPatternRepeatMm ?? 0) / 1000);
+        const stripH = avgH + repeatM;
+        const stripsPerRoll = Math.max(1, Math.floor(rollL / stripH));
+        const effectiveRollArea = Math.max(0.5, rollW * stripsPerRoll * avgH);
+        wallpaperRolls = area > 0 ? Math.ceil(area / effectiveRollArea) : 0;
+        wallpaperCost = wallpaperRolls * (cfg.wallpaperRollPrice ?? 2400);
+        gluePacks =
+          cfg.wallpaperNeedsGlue !== false && area > 0
+            ? Math.ceil(area / Math.max(1, cfg.wallpaperGlueCoverageSqM ?? 25))
+            : 0;
+        glueCost = gluePacks * (cfg.wallpaperGluePackPrice ?? 450);
+        finishAmount = wallpaperRolls;
+        finishCost = wallpaperCost + glueCost;
+        finishPacks = undefined;
+        finishRemainder = undefined;
+        finishOptimal = undefined;
+      }
 
       return {
         kind,
@@ -233,10 +455,16 @@ export function calculateMaterialEstimates(
         primerCost,
         primerPacks,
         primerRemainder,
+        primerOptimal,
         finishAmount,
         finishCost,
         finishPacks,
         finishRemainder,
+        finishOptimal,
+        wallpaperRolls,
+        wallpaperCost,
+        gluePacks,
+        glueCost,
         totalCost: primerCost + finishCost,
       };
     }
@@ -257,6 +485,82 @@ export function calculateMaterialEstimates(
     totalMaterialsCost,
     totalFurnitureCost,
     grandTotalCost: totalMaterialsCost + totalFurnitureCost,
+  };
+}
+
+export function computeBaseboardEstimate(
+  plan: FloorPlanState,
+  rooms: DetectedRoom[],
+  scope: CalculatorScope,
+  cfg: BaseboardConfig
+): BaseboardEstimate {
+  if (!cfg.enabled) {
+    return { enabled: false, netPerimeterM: 0, withReserveM: 0, planksNeeded: 0, remainderM: 0, totalCost: 0 };
+  }
+
+  let rawPerimM = 0;
+  let doorWidthM = 0;
+
+  const isDoor = (op: FloorPlanState['openings'][number]) => op.type === 'door' && op.sillHeight < 150;
+
+  if (scope.mode === 'wall') {
+    const w = plan.walls.find((x) => x.id === scope.wallId);
+    if (w) {
+      const sides = scope.bothSides ? 2 : 1;
+      rawPerimM = (wallLength(w) / 1000) * sides;
+      if (cfg.subtractDoors) {
+        doorWidthM =
+          plan.openings
+            .filter((op) => op.wallId === w.id && isDoor(op))
+            .reduce((s, op) => s + op.width / 1000, 0) * sides;
+      }
+    }
+  } else {
+    const targetRooms =
+      scope.mode === 'all'
+        ? rooms
+        : scope.mode === 'room'
+        ? rooms.filter((r) => r.id === scope.roomId)
+        : rooms.filter((r) => scope.roomIds.includes(r.id));
+
+    for (const room of targetRooms) {
+      rawPerimM += room.perimeterM;
+      if (cfg.subtractDoors) {
+        for (const op of plan.openings) {
+          if (!isDoor(op)) continue;
+          const w = plan.walls.find((x) => x.id === op.wallId);
+          if (!w) continue;
+          const g = getOpeningWorldGeometry(op, w);
+          const probeA = { x: g.cx + g.nx * 250, y: g.cy + g.ny * 250 };
+          const probeB = { x: g.cx - g.nx * 250, y: g.cy - g.ny * 250 };
+          if (pointInPolygon(probeA, room.points) || pointInPolygon(probeB, room.points)) {
+            doorWidthM += op.width / 1000;
+          }
+        }
+      }
+    }
+    if (targetRooms.length === 0 && scope.mode === 'all') {
+      rawPerimM = plan.walls.reduce((s, w) => s + wallLength(w) / 1000, 0);
+      if (cfg.subtractDoors) {
+        doorWidthM = plan.openings.filter(isDoor).reduce((s, op) => s + op.width / 1000, 0);
+      }
+    }
+  }
+
+  const netPerimeterM = Math.max(0, rawPerimM - doorWidthM);
+  const withReserveM = netPerimeterM * (1 + Math.max(0, cfg.reservePercent) / 100);
+  const plankL = Math.max(0.5, cfg.plankLengthM || 2.4);
+  const planksNeeded = withReserveM > 0.01 ? Math.ceil(withReserveM / plankL) : 0;
+  const remainderM = Math.max(0, planksNeeded * plankL - withReserveM);
+  const totalCost = planksNeeded * Math.max(0, cfg.pricePerPlank || 0);
+
+  return {
+    enabled: true,
+    netPerimeterM,
+    withReserveM,
+    planksNeeded,
+    remainderM,
+    totalCost,
   };
 }
 

@@ -4,6 +4,9 @@ import { viteSingleFile } from 'vite-plugin-singlefile';
 
 export default defineConfig({
   plugins: [react(), viteSingleFile()],
+  define: {
+    __IS_OFFLINE_STANDALONE__: true,
+  },
   optimizeDeps: {
     exclude: ['pdfjs-dist'],
   },

@@ -3,11 +3,14 @@ import * as pdfjsLib from 'pdfjs-dist';
 import pdfjsWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { DEFAULT_EXPORT_OPTIONS, DetectedRoom, ExportOptions, FloorPlanState, UnderlayImage } from '../types/cad';
 import {
+  BaseboardConfig,
+  BaseboardEstimate,
   calculateLedPowerSummary,
   calculateMaterialEstimates,
   CalculatorConfig,
   CalculatorScope,
   CalculatorSummary,
+  computeBaseboardEstimate,
   ledStripLengthM,
 } from '../utils/materialCalculator';
 import { getRoomContents, pointInPolygon } from '../utils/geometry';
@@ -310,12 +313,14 @@ export interface CalculatorPdfReportData {
   scope: CalculatorScope;
   config: CalculatorConfig;
   summary: CalculatorSummary;
+  baseboardConfig?: BaseboardConfig;
+  baseboardSummary?: BaseboardEstimate;
   ledSummary: ReturnType<typeof calculateLedPowerSummary>;
   electricalSummary: ElectricalPanelSummary;
 }
 
 export function exportCalculatorReportToPdf(data: CalculatorPdfReportData): void {
-  const { plan, rooms, scope, config, summary, ledSummary, electricalSummary } = data;
+  const { plan, rooms, scope, config, summary, baseboardConfig, baseboardSummary, ledSummary, electricalSummary } = data;
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
   const pageW = 210;
   const pageH = 297;
@@ -365,6 +370,8 @@ export function exportCalculatorReportToPdf(data: CalculatorPdfReportData): void
   const scopeLabel =
     scope.mode === 'all'
       ? 'Вся квартира'
+      : scope.mode === 'rooms'
+      ? `Выбранные комнаты (${scope.roomIds.length} шт.)`
       : scope.mode === 'room'
       ? `Комната: ${rooms.findIndex((r) => r.id === scope.roomId) + 1}`
       : `Отдельная стена (${scope.bothSides ? '2 стороны' : '1 сторона'})`;
@@ -416,7 +423,17 @@ export function exportCalculatorReportToPdf(data: CalculatorPdfReportData): void
       formatPrice(s.primerCost, 'RUB'),
       { size: 8, color: '#475569' }
     );
-    if (s.primerPacks !== undefined && cfg.primerPackVolume) {
+    if (s.primerOptimal) {
+      const remTxt =
+        s.primerOptimal.remainder > 0.05
+          ? ` — остаток ${s.primerOptimal.remainder.toFixed(2)} л`
+          : ' — без остатка';
+      rowLine(
+        `      Оптимальный набор тары (грунтовка): ${s.primerOptimal.summaryText}${remTxt}`,
+        formatPrice(s.primerOptimal.totalCost, 'RUB'),
+        { size: 7.5, color: s.primerOptimal.remainder > 0.05 ? '#b45309' : '#0369a1' }
+      );
+    } else if (s.primerPacks !== undefined && cfg.primerPackVolume) {
       const remTxt =
         s.primerRemainder !== undefined && s.primerRemainder > 0.05
           ? ` — остаток ${s.primerRemainder.toFixed(2)} л (возможно, есть меньшая тара в магазине)`
@@ -427,24 +444,57 @@ export function exportCalculatorReportToPdf(data: CalculatorPdfReportData): void
         { size: 7.5, color: s.primerRemainder && s.primerRemainder > 0.05 ? '#b45309' : '#0369a1' }
       );
     }
-    rowLine(
-      `   ${cfg.finishName}: ${s.areaSqM.toFixed(2)} м² × ${cfg.finishLayers} сл. × ${cfg.finishConsumptionPerSqM} ${cfg.finishUnit}/м² = ${s.finishAmount.toFixed(2)} ${cfg.finishUnit} × ${formatPrice(cfg.finishPricePerUnit, 'RUB')}/${cfg.finishUnit}`,
-      formatPrice(s.finishCost, 'RUB'),
-      { size: 8, color: '#475569' }
-    );
-    if (s.finishPacks !== undefined && cfg.finishPackVolume) {
-      const remTxt =
-        s.finishRemainder !== undefined && s.finishRemainder > 0.05
-          ? ` — остаток ${s.finishRemainder.toFixed(2)} ${cfg.finishUnit} (возможно, есть меньшая тара в магазине)`
-          : ' — без остатка';
+    if (s.kind === 'walls' && cfg.finishMode === 'wallpaper') {
       rowLine(
-        `      К покупке (${cfg.finishName}): ${s.finishPacks} вед./уп. по ${cfg.finishPackVolume} ${cfg.finishUnit}${remTxt}`,
-        `${s.finishPacks} шт.`,
-        { size: 7.5, color: s.finishRemainder && s.finishRemainder > 0.05 ? '#b45309' : '#0369a1' }
+        `   Обои (${cfg.finishName}): ${s.wallpaperRolls ?? 0} рул. (${cfg.wallpaperRollWidthM ?? 1.06}×${cfg.wallpaperRollLengthM ?? 10.05} м, раппорт ${cfg.wallpaperPatternRepeatMm ?? 0} мм)`,
+        formatPrice(s.wallpaperCost ?? 0, 'RUB'),
+        { size: 8, color: '#475569' }
       );
+      if ((s.gluePacks ?? 0) > 0) {
+        rowLine(
+          `   Клей для обоев: ${s.gluePacks} пач. (расход ~${cfg.wallpaperGlueCoverageSqM ?? 25} м²/пач.)`,
+          formatPrice(s.glueCost ?? 0, 'RUB'),
+          { size: 8, color: '#475569' }
+        );
+      }
+    } else {
+      rowLine(
+        `   ${cfg.finishName}: ${s.areaSqM.toFixed(2)} м² × ${cfg.finishLayers} сл. × ${cfg.finishConsumptionPerSqM} ${cfg.finishUnit}/м² = ${s.finishAmount.toFixed(2)} ${cfg.finishUnit} × ${formatPrice(cfg.finishPricePerUnit, 'RUB')}/${cfg.finishUnit}`,
+        formatPrice(s.finishCost, 'RUB'),
+        { size: 8, color: '#475569' }
+      );
+      if (s.finishOptimal) {
+        const remTxt =
+          s.finishOptimal.remainder > 0.05
+            ? ` — остаток ${s.finishOptimal.remainder.toFixed(2)} ${cfg.finishUnit}`
+            : ' — без остатка';
+        rowLine(
+          `      Оптимальный набор тары (${cfg.finishName}): ${s.finishOptimal.summaryText}${remTxt}`,
+          formatPrice(s.finishOptimal.totalCost, 'RUB'),
+          { size: 7.5, color: s.finishOptimal.remainder > 0.05 ? '#b45309' : '#0369a1' }
+        );
+      } else if (s.finishPacks !== undefined && cfg.finishPackVolume) {
+        const remTxt =
+          s.finishRemainder !== undefined && s.finishRemainder > 0.05
+            ? ` — остаток ${s.finishRemainder.toFixed(2)} ${cfg.finishUnit} (возможно, есть меньшая тара в магазине)`
+            : ' — без остатка';
+        rowLine(
+          `      К покупке (${cfg.finishName}): ${s.finishPacks} вед./уп. по ${cfg.finishPackVolume} ${cfg.finishUnit}${remTxt}`,
+          `${s.finishPacks} шт.`,
+          { size: 7.5, color: s.finishRemainder && s.finishRemainder > 0.05 ? '#b45309' : '#0369a1' }
+        );
+      }
     }
   }
-  rowLine('Итого отделка (материалы):', formatPrice(summary.totalMaterialsCost, 'RUB'), { bold: true, color: '#0369a1' });
+  if (baseboardConfig?.enabled && baseboardSummary) {
+    rowLine(
+      `   Плинтус (${baseboardConfig.name}): ${baseboardSummary.netPerimeterM.toFixed(2)} м (+${baseboardConfig.reservePercent}% = ${baseboardSummary.withReserveM.toFixed(2)} м) → ${baseboardSummary.planksNeeded} планок по ${baseboardConfig.plankLengthM} м (ост. ${baseboardSummary.remainderM.toFixed(2)} м)`,
+      formatPrice(baseboardSummary.totalCost, 'RUB'),
+      { size: 8, color: '#0f172a' }
+    );
+  }
+  const materialsPlusBaseboard = summary.totalMaterialsCost + (baseboardSummary?.enabled ? baseboardSummary.totalCost : 0);
+  rowLine('Итого отделка (материалы + плинтус):', formatPrice(materialsPlusBaseboard, 'RUB'), { bold: true, color: '#0369a1' });
 
   // 3. LED & PSU
   if (ledSummary.items.length > 0) {
@@ -520,7 +570,11 @@ export function exportCalculatorReportToPdf(data: CalculatorPdfReportData): void
   doc.setFillColor(240, 249, 255);
   doc.setLineWidth(0.4);
   doc.rect(left, y - 4, right - left, 13, 'FD');
-  const fullGrandTotal = summary.totalMaterialsCost + ledSummary.totalCost + pricedObjectsTotal;
+  const fullGrandTotal =
+    summary.totalMaterialsCost +
+    (baseboardSummary?.enabled ? baseboardSummary.totalCost : 0) +
+    ledSummary.totalCost +
+    pricedObjectsTotal;
   drawPdfText(doc, 'ОБЩАЯ ИТОГОВАЯ СМЕТА:', left + 3, y + 3.5, { fontSize: 11, color: '#0f172a', bold: true });
   drawPdfText(doc, formatPrice(fullGrandTotal, 'RUB'), right - 3, y + 3.5, {
     fontSize: 12,
@@ -531,9 +585,16 @@ export function exportCalculatorReportToPdf(data: CalculatorPdfReportData): void
 
   const safeName = (plan.name || 'estimate').replace(/[^\wа-яА-ЯёЁ-]+/g, '_');
 
-  // When report is generated for all rooms, append an individual breakdown page per room
-  if (scope.mode === 'all' && rooms.length > 0) {
-    rooms.forEach((room, rIdx) => {
+  // When report is generated for all rooms or multiple selected rooms, append an individual breakdown page per room
+  const targetRoomsForPages =
+    scope.mode === 'all'
+      ? rooms
+      : scope.mode === 'rooms'
+      ? rooms.filter((r) => scope.roomIds.includes(r.id))
+      : [];
+
+  if (targetRoomsForPages.length > 0) {
+    targetRoomsForPages.forEach((room, rIdx) => {
       doc.addPage('a4', 'portrait');
       y = 16;
 
@@ -585,20 +646,46 @@ export function exportCalculatorReportToPdf(data: CalculatorPdfReportData): void
               : '';
           rowLine(`      Ведер/упаковок грунтовки: ${s.primerPacks} × ${cfg.primerPackVolume} л${remTxt}`, `${s.primerPacks} шт.`, { size: 7.5, color: '#b45309' });
         }
-        rowLine(
-          `   ${cfg.finishName}: ${s.areaSqM.toFixed(2)} м² × ${cfg.finishLayers} сл. × ${cfg.finishConsumptionPerSqM} ${cfg.finishUnit}/м² = ${s.finishAmount.toFixed(2)} ${cfg.finishUnit}`,
-          formatPrice(s.finishCost, 'RUB'),
-          { size: 8, color: '#475569' }
-        );
-        if (s.finishPacks !== undefined && cfg.finishPackVolume) {
-          const remTxt =
-            s.finishRemainder !== undefined && s.finishRemainder > 0.05
-              ? ` (ост. ${s.finishRemainder.toFixed(2)} ${cfg.finishUnit} — можно меньшую тару)`
-              : '';
-          rowLine(`      Ведер/упаковок (${cfg.finishName}): ${s.finishPacks} × ${cfg.finishPackVolume} ${cfg.finishUnit}${remTxt}`, `${s.finishPacks} шт.`, { size: 7.5, color: '#b45309' });
+        if (s.kind === 'walls' && cfg.finishMode === 'wallpaper') {
+          rowLine(
+            `   Обои (${cfg.finishName}): ${s.wallpaperRolls ?? 0} рул.`,
+            formatPrice(s.wallpaperCost ?? 0, 'RUB'),
+            { size: 8, color: '#475569' }
+          );
+          if ((s.gluePacks ?? 0) > 0) {
+            rowLine(
+              `   Клей для обоев: ${s.gluePacks} пач.`,
+              formatPrice(s.glueCost ?? 0, 'RUB'),
+              { size: 8, color: '#475569' }
+            );
+          }
+        } else {
+          rowLine(
+            `   ${cfg.finishName}: ${s.areaSqM.toFixed(2)} м² × ${cfg.finishLayers} сл. × ${cfg.finishConsumptionPerSqM} ${cfg.finishUnit}/м² = ${s.finishAmount.toFixed(2)} ${cfg.finishUnit}`,
+            formatPrice(s.finishCost, 'RUB'),
+            { size: 8, color: '#475569' }
+          );
+          if (s.finishPacks !== undefined && cfg.finishPackVolume) {
+            const remTxt =
+              s.finishRemainder !== undefined && s.finishRemainder > 0.05
+                ? ` (ост. ${s.finishRemainder.toFixed(2)} ${cfg.finishUnit} — можно меньшую тару)`
+                : '';
+            rowLine(`      Ведер/упаковок (${cfg.finishName}): ${s.finishPacks} × ${cfg.finishPackVolume} ${cfg.finishUnit}${remTxt}`, `${s.finishPacks} шт.`, { size: 7.5, color: '#b45309' });
+          }
         }
       }
-      rowLine('Итого отделка по помещению:', formatPrice(roomSummary.totalMaterialsCost, 'RUB'), { bold: true, color: '#0369a1' });
+      const roomBaseboard = baseboardConfig?.enabled
+        ? computeBaseboardEstimate(plan, rooms, { mode: 'room', roomId: room.id }, baseboardConfig)
+        : undefined;
+      if (roomBaseboard?.enabled && baseboardConfig) {
+        rowLine(
+          `   Плинтус (${baseboardConfig.name}): ${roomBaseboard.netPerimeterM.toFixed(2)} м → ${roomBaseboard.planksNeeded} планок`,
+          formatPrice(roomBaseboard.totalCost, 'RUB'),
+          { size: 8, color: '#0f172a' }
+        );
+      }
+      const roomMaterialsTotal = roomSummary.totalMaterialsCost + (roomBaseboard?.enabled ? roomBaseboard.totalCost : 0);
+      rowLine('Итого отделка по помещению:', formatPrice(roomMaterialsTotal, 'RUB'), { bold: true, color: '#0369a1' });
 
       const roomElecNodes = (plan.electricalNodes || []).filter((n) =>
         pointInPolygon({ x: n.x, y: n.y }, room.points)
@@ -643,7 +730,7 @@ export function exportCalculatorReportToPdf(data: CalculatorPdfReportData): void
       doc.setLineWidth(0.4);
       doc.rect(left, y - 4, right - left, 12, 'FD');
       drawPdfText(doc, `ИТОГО ПО ПОМЕЩЕНИЮ «${roomTitle}»:`, left + 3, y + 3, { fontSize: 10, color: '#0f172a', bold: true });
-      drawPdfText(doc, formatPrice(roomSummary.totalMaterialsCost + roomObjectsTotal, 'RUB'), right - 3, y + 3, {
+      drawPdfText(doc, formatPrice(roomMaterialsTotal + roomObjectsTotal, 'RUB'), right - 3, y + 3, {
         fontSize: 11,
         color: '#0369a1',
         bold: true,
