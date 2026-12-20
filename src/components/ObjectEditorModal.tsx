@@ -1,7 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import { Copy, Download, Eye, Layers, Maximize2, Minimize2, Plus, Save, Sparkles, Trash2, Wrench, X } from 'lucide-react';
+import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
+import { Copy, Download, Eye, Layers, Maximize2, Minimize2, Plus, RotateCcw, Save, Sparkles, Trash2, Upload, Wrench, X } from 'lucide-react';
 import { exportObjectToDxf, exportObjectToPdf } from '../io/objectCadExport';
 import { DrillHole, ObjectPart } from '../types/cad';
 import { FURNITURE_CATALOG, FURNITURE_CATEGORIES, FurnitureCatalogEntry } from '../data/furnitureCatalog';
@@ -74,6 +75,28 @@ function createKitchenBasePreset(): { parts: ObjectPart[]; holes: DrillHole[] } 
   return { parts, holes };
 }
 
+const DRAFT_STORAGE_KEY = 'plandraft_object_editor_draft_v1';
+
+interface ObjectEditorDraft {
+  editorMode: 'single' | 'assembly';
+  name: string;
+  category: string;
+  price: string;
+  parts: ObjectPart[];
+  holes: DrillHole[];
+  assemblyModules: AssemblyModule[];
+}
+
+function loadEditorDraft(): ObjectEditorDraft | null {
+  try {
+    const raw = localStorage.getItem(DRAFT_STORAGE_KEY);
+    if (!raw) return null;
+    return JSON.parse(raw) as ObjectEditorDraft;
+  } catch {
+    return null;
+  }
+}
+
 export const ObjectEditorModal: React.FC<ObjectEditorModalProps> = ({
   initialObject,
   catalogItems = FURNITURE_CATALOG,
@@ -81,11 +104,14 @@ export const ObjectEditorModal: React.FC<ObjectEditorModalProps> = ({
   onSave,
 }) => {
   const defaultPreset = useMemo(() => createKitchenBasePreset(), []);
+  const savedDraft = useMemo(() => (initialObject ? null : loadEditorDraft()), [initialObject]);
 
-  const [editorMode, setEditorMode] = useState<'single' | 'assembly'>('single');
-  const [name, setName] = useState(initialObject?.label || 'Кухонный модуль 600');
-  const [category, setCategory] = useState(initialObject?.category || 'Кухня');
-  const [price, setPrice] = useState<string>(initialObject?.price !== undefined ? String(initialObject.price) : '');
+  const [editorMode, setEditorMode] = useState<'single' | 'assembly'>(savedDraft?.editorMode ?? 'single');
+  const [name, setName] = useState(initialObject?.label || savedDraft?.name || 'Кухонный модуль 600');
+  const [category, setCategory] = useState(initialObject?.category || savedDraft?.category || 'Кухня');
+  const [price, setPrice] = useState<string>(
+    initialObject?.price !== undefined ? String(initialObject.price) : savedDraft?.price ?? ''
+  );
   const [parts, setParts] = useState<ObjectPart[]>(
     initialObject?.parts && initialObject.parts.length > 0
       ? initialObject.parts
@@ -102,6 +128,8 @@ export const ObjectEditorModal: React.FC<ObjectEditorModalProps> = ({
             color: initialObject.color || '#cbd5e1',
           },
         ]
+      : savedDraft?.parts && savedDraft.parts.length > 0
+      ? savedDraft.parts
       : defaultPreset.parts
   );
   const [holes, setHoles] = useState<DrillHole[]>(
@@ -109,13 +137,15 @@ export const ObjectEditorModal: React.FC<ObjectEditorModalProps> = ({
       ? initialObject.holes
       : initialObject
       ? []
-      : defaultPreset.holes
+      : savedDraft?.holes ?? defaultPreset.holes
   );
 
   const [tab, setTab] = useState<'parts' | 'holes' | 'ai'>('parts');
   const [selectedPartIdx, setSelectedPartIdx] = useState<number>(0);
   const [selectedHoleIdx, setSelectedHoleIdx] = useState<number>(0);
   const [xray, setXray] = useState<boolean>(true);
+  const [showCeiling, setShowCeiling] = useState<boolean>(true);
+  const [ceilingHeightMm, setCeilingHeightMm] = useState<number>(2700);
   const [aiJson, setAiJson] = useState('');
   const [aiError, setAiError] = useState<string | null>(null);
   const [copiedMsg, setCopiedMsg] = useState(false);
@@ -125,34 +155,76 @@ export const ObjectEditorModal: React.FC<ObjectEditorModalProps> = ({
   }));
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [panelWidth, setPanelWidth] = useState(380);
+  const importInputRef = useRef<HTMLInputElement>(null);
 
   // Assembly mode state
-  const [assemblyModules, setAssemblyModules] = useState<AssemblyModule[]>(() => [
-    {
-      id: uid('asm'),
-      label: initialObject?.label || 'Шкаф 600',
-      width: initialObject?.width || 600,
-      depth: initialObject?.depth || 560,
-      height: initialObject?.height || 850,
-      x: 0,
-      y: 0,
-      z: 0,
-      rotation: 0,
-      parts:
-        initialObject?.parts && initialObject.parts.length > 0
-          ? initialObject.parts
-          : defaultPreset.parts,
-      holes: initialObject?.holes || defaultPreset.holes,
-      price: initialObject?.price,
-      powerWatts: initialObject?.powerWatts,
-    },
-  ]);
+  const [assemblyModules, setAssemblyModules] = useState<AssemblyModule[]>(() =>
+    savedDraft?.assemblyModules && savedDraft.assemblyModules.length > 0
+      ? savedDraft.assemblyModules
+      : [
+          {
+            id: uid('asm'),
+            label: initialObject?.label || 'Шкаф 600',
+            width: initialObject?.width || 600,
+            depth: initialObject?.depth || 560,
+            height: initialObject?.height || 850,
+            x: 0,
+            y: 0,
+            z: 0,
+            rotation: 0,
+            parts:
+              initialObject?.parts && initialObject.parts.length > 0
+                ? initialObject.parts
+                : defaultPreset.parts,
+            holes: initialObject?.holes || defaultPreset.holes,
+            price: initialObject?.price,
+            powerWatts: initialObject?.powerWatts,
+          },
+        ]
+  );
+
+  // Persist work-in-progress draft so closing/minimizing never loses unsaved edits
+  useEffect(() => {
+    try {
+      const draft: ObjectEditorDraft = {
+        editorMode,
+        name,
+        category,
+        price,
+        parts,
+        holes,
+        assemblyModules,
+      };
+      localStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(draft));
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [editorMode, name, category, price, parts, holes, assemblyModules]);
   const [selectedAsmIdx, setSelectedAsmIdx] = useState<number>(0);
   const [snapTargetIdx, setSnapTargetIdx] = useState<number>(0);
   const [catalogPickIdx, setCatalogPickIdx] = useState<number>(0);
 
   const viewportRef = useRef<HTMLDivElement>(null);
   const groupRef = useRef<THREE.Group | null>(null);
+  const ceilingGroupRef = useRef<THREE.Group | null>(null);
+  const transformRef = useRef<TransformControls | null>(null);
+  const isGizmoDraggingRef = useRef(false);
+  const selectedEdgeRef = useRef<THREE.LineSegments | null>(null);
+  const dragCommitRef = useRef<((obj: THREE.Object3D) => void) | null>(null);
+  const pickTargetsRef = useRef<Array<{ obj: THREE.Object3D; kind: 'part' | 'hole' | 'asm'; index: number }>>([]);
+  const onPickRef = useRef<(kind: 'part' | 'hole' | 'asm', index: number) => void>(() => {});
+
+  onPickRef.current = (kind, index) => {
+    if (kind === 'asm') {
+      setSelectedAsmIdx(index);
+    } else if (kind === 'part') {
+      setTab('parts');
+      setSelectedPartIdx(index);
+    } else if (kind === 'hole') {
+      setTab('holes');
+      setSelectedHoleIdx(index);
+    }
+  };
 
   // Initialize isolated 3D Three.js studio
   useEffect(() => {
@@ -176,6 +248,37 @@ export const ObjectEditorModal: React.FC<ObjectEditorModalProps> = ({
     controls.enableDamping = true;
     controls.target.set(0, 0.45, 0);
 
+    const tc = new TransformControls(camera, renderer.domElement);
+    tc.setMode('translate');
+    tc.setSize(0.85);
+    const tcHelper = (tc as unknown as { getHelper?: () => THREE.Object3D }).getHelper
+      ? (tc as unknown as { getHelper: () => THREE.Object3D }).getHelper()
+      : (tc as unknown as THREE.Object3D);
+    scene.add(tcHelper);
+    transformRef.current = tc;
+
+    const onTcDragging = (event: { value?: unknown }) => {
+      const dragging = Boolean(event.value);
+      controls.enabled = !dragging;
+      isGizmoDraggingRef.current = dragging;
+      if (!dragging && tc.object && dragCommitRef.current) {
+        dragCommitRef.current(tc.object);
+      }
+    };
+    const onTcChange = () => {
+      if (tc.object && selectedEdgeRef.current) {
+        selectedEdgeRef.current.position.copy(tc.object.position);
+      }
+    };
+    (tc as unknown as { addEventListener: (ev: string, cb: (e: { value?: unknown }) => void) => void }).addEventListener(
+      'dragging-changed',
+      onTcDragging
+    );
+    (tc as unknown as { addEventListener: (ev: string, cb: () => void) => void }).addEventListener(
+      'objectChange',
+      onTcChange
+    );
+
     scene.add(new THREE.HemisphereLight(0xf1f5f9, 0x1e293b, 1.0));
     const dir = new THREE.DirectionalLight(0xffffff, 1.0);
     dir.position.set(3, 5, 4);
@@ -184,9 +287,45 @@ export const ObjectEditorModal: React.FC<ObjectEditorModalProps> = ({
     const grid = new THREE.GridHelper(3, 30, 0x38bdf8, 0x1e293b);
     scene.add(grid);
 
+    const ceilGrp = new THREE.Group();
+    scene.add(ceilGrp);
+    ceilingGroupRef.current = ceilGrp;
+
     const grp = new THREE.Group();
     scene.add(grp);
     groupRef.current = grp;
+
+    // Click in 3D viewport to select part / module / hole
+    const raycaster = new THREE.Raycaster();
+    let downPos: { x: number; y: number } | null = null;
+    const onPointerDown = (ev: PointerEvent) => {
+      downPos = { x: ev.clientX, y: ev.clientY };
+    };
+    const onPointerUp = (ev: PointerEvent) => {
+      if (!downPos || isGizmoDraggingRef.current) return;
+      if (Math.hypot(ev.clientX - downPos.x, ev.clientY - downPos.y) > 5) return;
+      const r = renderer.domElement.getBoundingClientRect();
+      const ndc = new THREE.Vector2(
+        ((ev.clientX - r.left) / Math.max(1, r.width)) * 2 - 1,
+        -((ev.clientY - r.top) / Math.max(1, r.height)) * 2 + 1
+      );
+      raycaster.setFromCamera(ndc, camera);
+      const objs = pickTargetsRef.current.map((t) => t.obj);
+      const hits = raycaster.intersectObjects(objs, true);
+      if (hits.length > 0) {
+        let hitObj: THREE.Object3D | null = hits[0].object;
+        while (hitObj) {
+          const match = pickTargetsRef.current.find((t) => t.obj === hitObj);
+          if (match) {
+            onPickRef.current(match.kind, match.index);
+            break;
+          }
+          hitObj = hitObj.parent;
+        }
+      }
+    };
+    renderer.domElement.addEventListener('pointerdown', onPointerDown);
+    renderer.domElement.addEventListener('pointerup', onPointerUp);
 
     let animId = 0;
     const animate = () => {
@@ -207,15 +346,53 @@ export const ObjectEditorModal: React.FC<ObjectEditorModalProps> = ({
     return () => {
       cancelAnimationFrame(animId);
       ro.disconnect();
+      renderer.domElement.removeEventListener('pointerdown', onPointerDown);
+      renderer.domElement.removeEventListener('pointerup', onPointerUp);
+      tc.detach();
+      tc.dispose();
       controls.dispose();
       renderer.dispose();
     };
   }, []);
 
-  // Rebuild 3D parts & drill holes
+  // Update ceiling plane & grid
   useEffect(() => {
+    const ceilGrp = ceilingGroupRef.current;
+    if (!ceilGrp) return;
+    while (ceilGrp.children.length > 0) {
+      ceilGrp.remove(ceilGrp.children[0]);
+    }
+    if (!showCeiling) return;
+    const yM = Math.max(0.5, ceilingHeightMm / 1000);
+    const ceilGrid = new THREE.GridHelper(3, 15, 0x64748b, 0x1e293b);
+    ceilGrid.position.y = yM;
+    ceilGrp.add(ceilGrid);
+
+    const planeGeo = new THREE.PlaneGeometry(3, 3);
+    const planeMat = new THREE.MeshBasicMaterial({
+      color: 0x38bdf8,
+      transparent: true,
+      opacity: 0.08,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const plane = new THREE.Mesh(planeGeo, planeMat);
+    plane.rotation.x = Math.PI / 2;
+    plane.position.y = yM;
+    ceilGrp.add(plane);
+  }, [showCeiling, ceilingHeightMm]);
+
+  // Rebuild 3D parts & drill holes and attach XYZ TransformControls
+  useEffect(() => {
+    if (isGizmoDraggingRef.current) return;
     const grp = groupRef.current;
+    const tc = transformRef.current;
     if (!grp) return;
+    if (tc) tc.detach();
+    selectedEdgeRef.current = null;
+    dragCommitRef.current = null;
+    pickTargetsRef.current = [];
+
     while (grp.children.length > 0) {
       grp.remove(grp.children[0]);
     }
@@ -247,6 +424,7 @@ export const ObjectEditorModal: React.FC<ObjectEditorModalProps> = ({
       line.position.copy(mesh.position);
       line.rotation.copy(mesh.rotation);
       parent.add(line);
+      return { mesh, line };
     };
 
     const renderHoleMesh = (h: DrillHole, isSel: boolean, parent: THREE.Group) => {
@@ -259,6 +437,7 @@ export const ObjectEditorModal: React.FC<ObjectEditorModalProps> = ({
       if (h.axis === 'x') mesh.rotation.z = Math.PI / 2;
       else if (h.axis === 'y') mesh.rotation.x = Math.PI / 2;
       parent.add(mesh);
+      return mesh;
     };
 
     if (editorMode === 'assembly') {
@@ -270,10 +449,53 @@ export const ObjectEditorModal: React.FC<ObjectEditorModalProps> = ({
         mod.parts.forEach((p) => renderPartMesh(p, isModSel, mg));
         mod.holes.forEach((h) => renderHoleMesh(h, isModSel, mg));
         grp.add(mg);
+        pickTargetsRef.current.push({ obj: mg, kind: 'asm', index: mIdx });
+        if (isModSel && tc) {
+          tc.attach(mg);
+          dragCommitRef.current = (obj) => {
+            const nx = Math.round(obj.position.x * 1000);
+            const ny = Math.round(obj.position.z * 1000);
+            const nz = Math.max(0, Math.round(obj.position.y * 1000));
+            setAssemblyModules((prev) =>
+              prev.map((m, i) => (i === mIdx ? { ...m, x: nx, y: ny, z: nz } : m))
+            );
+          };
+        }
       });
     } else {
-      parts.forEach((p, idx) => renderPartMesh(p, tab === 'parts' && idx === selectedPartIdx, grp));
-      holes.forEach((h, idx) => renderHoleMesh(h, tab === 'holes' && idx === selectedHoleIdx, grp));
+      parts.forEach((p, idx) => {
+        const isSel = tab === 'parts' && idx === selectedPartIdx;
+        const { mesh, line } = renderPartMesh(p, isSel, grp);
+        pickTargetsRef.current.push({ obj: mesh, kind: 'part', index: idx });
+        if (isSel && tc) {
+          selectedEdgeRef.current = line;
+          tc.attach(mesh);
+          dragCommitRef.current = (obj) => {
+            const nx = Math.round(obj.position.x * 1000);
+            const ny = Math.round(obj.position.z * 1000);
+            const nz = Math.max(0, Math.round(obj.position.y * 1000 - p.height / 2));
+            setParts((prev) =>
+              prev.map((pt, i) => (i === idx ? { ...pt, offsetX: nx, offsetY: ny, offsetZ: nz } : pt))
+            );
+          };
+        }
+      });
+      holes.forEach((h, idx) => {
+        const isSel = tab === 'holes' && idx === selectedHoleIdx;
+        const mesh = renderHoleMesh(h, isSel, grp);
+        pickTargetsRef.current.push({ obj: mesh, kind: 'hole', index: idx });
+        if (isSel && tc) {
+          tc.attach(mesh);
+          dragCommitRef.current = (obj) => {
+            const nx = Math.round(obj.position.x * 1000);
+            const ny = Math.round(obj.position.z * 1000);
+            const nz = Math.max(0, Math.round(obj.position.y * 1000));
+            setHoles((prev) =>
+              prev.map((hl, i) => (i === idx ? { ...hl, x: nx, y: ny, z: nz } : hl))
+            );
+          };
+        }
+      });
     }
   }, [editorMode, assemblyModules, selectedAsmIdx, parts, holes, selectedPartIdx, selectedHoleIdx, tab, xray]);
 
@@ -517,6 +739,83 @@ export const ObjectEditorModal: React.FC<ObjectEditorModalProps> = ({
     setTimeout(() => URL.revokeObjectURL(url), 1500);
   };
 
+  const handleExportJson = () => {
+    const obj = buildCurrentObject();
+    if (!obj) return;
+    const blob = new Blob([JSON.stringify(obj, null, 2)], { type: 'application/json;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${(obj.label || 'object').replace(/[^\wа-яА-ЯёЁ-]+/g, '_')}.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
+  };
+
+  const handleImportJsonFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const raw = JSON.parse(text) as Partial<ParsedCustomObject>;
+      if (raw && Array.isArray(raw.parts) && raw.parts.length > 0) {
+        setEditorMode('single');
+        setName(raw.label || file.name.replace(/\.json$/i, ''));
+        if (raw.category) setCategory(raw.category);
+        setPrice(raw.price !== undefined ? String(raw.price) : '');
+        setParts(raw.parts);
+        setHoles(Array.isArray(raw.holes) ? raw.holes : []);
+        setSelectedPartIdx(0);
+        setSelectedHoleIdx(0);
+        return;
+      }
+      const parsed = parseCustomObjectJson(text);
+      if (parsed[0]) {
+        const first = parsed[0];
+        setEditorMode('single');
+        setName(first.label);
+        setCategory(first.category);
+        setPrice(first.price !== undefined ? String(first.price) : '');
+        setParts(
+          first.parts && first.parts.length > 0
+            ? first.parts
+            : [
+                {
+                  shape: first.symbol === 'custom_round' ? 'round' : 'rect',
+                  offsetX: 0,
+                  offsetY: 0,
+                  offsetZ: 0,
+                  width: first.width,
+                  depth: first.depth,
+                  height: first.height,
+                  color: first.color || '#cbd5e1',
+                },
+              ]
+        );
+        setHoles(first.holes || []);
+        setSelectedPartIdx(0);
+        setSelectedHoleIdx(0);
+      }
+    } catch {
+      setAiError('Не удалось прочитать JSON-файл объекта');
+    }
+  };
+
+  const handleResetEditor = () => {
+    const preset = createKitchenBasePreset();
+    setEditorMode('single');
+    setName('Кухонный модуль 600');
+    setCategory('Кухня');
+    setPrice('');
+    setParts(preset.parts);
+    setHoles(preset.holes);
+    setSelectedPartIdx(0);
+    setSelectedHoleIdx(0);
+    localStorage.removeItem(DRAFT_STORAGE_KEY);
+  };
+
   const startModalResize = (
     e: React.MouseEvent,
     axes: { horizontal?: boolean; vertical?: boolean }
@@ -622,6 +921,27 @@ export const ObjectEditorModal: React.FC<ObjectEditorModalProps> = ({
             </button>
             <button
               type="button"
+              className={`btn ${showCeiling ? 'btn-active' : ''}`}
+              onClick={() => setShowCeiling((v) => !v)}
+              title="Показать/скрыть уровень потолка"
+            >
+              Потолок
+            </button>
+            {showCeiling && (
+              <input
+                type="number"
+                className="field-input"
+                style={{ width: 62, height: 26, fontSize: 11 }}
+                step={50}
+                min={1500}
+                max={5000}
+                value={ceilingHeightMm}
+                onChange={(e) => setCeilingHeightMm(Math.max(1500, Number(e.target.value) || 2700))}
+                title="Высота потолка в студии (мм)"
+              />
+            )}
+            <button
+              type="button"
               className="btn"
               onClick={() => {
                 const p = createKitchenBasePreset();
@@ -631,6 +951,37 @@ export const ObjectEditorModal: React.FC<ObjectEditorModalProps> = ({
               }}
             >
               Шаблон: Шкаф 600
+            </button>
+            <input
+              ref={importInputRef}
+              type="file"
+              accept=".json"
+              style={{ display: 'none' }}
+              onChange={handleImportJsonFile}
+            />
+            <button
+              type="button"
+              className="btn"
+              onClick={handleResetEditor}
+              title="Очистить конструктор и начать новый объект"
+            >
+              <RotateCcw size={13} /> Сбросить
+            </button>
+            <button
+              type="button"
+              className="btn"
+              onClick={() => importInputRef.current?.click()}
+              title="Импортировать объект из JSON-файла"
+            >
+              <Upload size={13} /> Импорт
+            </button>
+            <button
+              type="button"
+              className="btn"
+              onClick={handleExportJson}
+              title="Экспортировать объект в JSON-файл"
+            >
+              <Download size={13} /> JSON
             </button>
             <button
               type="button"
