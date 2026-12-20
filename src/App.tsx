@@ -68,6 +68,7 @@ import {
   BaseboardConfig,
   calculateLedPowerSummary,
   calculateMaterialEstimates,
+  calculateMultiRoomEstimates,
   CalculatorConfig,
   CalculatorScope,
   computeBaseboardEstimate,
@@ -265,6 +266,10 @@ export function App() {
   const [calcOpen, setCalcOpen] = useState(false);
   const [calcConfig, setCalcConfig] = useState<CalculatorConfig>(DEFAULT_CALCULATOR_CONFIG);
   const [baseboardConfig, setBaseboardConfig] = useState<BaseboardConfig>(DEFAULT_BASEBOARD_CONFIG);
+  const [calcTab, setCalcTab] = useState<'estimate' | 'registry'>('estimate');
+  const [roomCalcConfigs, setRoomCalcConfigs] = useState<Record<string, CalculatorConfig>>({});
+  const [roomBaseboardConfigs, setRoomBaseboardConfigs] = useState<Record<string, BaseboardConfig>>({});
+  const [activeMultiRoomId, setActiveMultiRoomId] = useState<string | null>(null);
   const [calcScope, setCalcScope] = useState<CalculatorScope>({ mode: 'all' });
   const [ledReservePercent, setLedReservePercent] = useState<number>(25);
   const [expandedRoomIdx, setExpandedRoomIdx] = useState<number | null>(0);
@@ -325,6 +330,47 @@ export function App() {
   const baseboardSummary = useMemo(
     () => computeBaseboardEstimate(plan, rooms, calcScope, baseboardConfig),
     [plan, rooms, calcScope, baseboardConfig]
+  );
+  const editingMultiRoomId =
+    calcScope.mode === 'rooms'
+      ? activeMultiRoomId && calcScope.roomIds.includes(activeMultiRoomId)
+        ? activeMultiRoomId
+        : calcScope.roomIds[0] ?? null
+      : null;
+  const activeCalcConfig = editingMultiRoomId
+    ? roomCalcConfigs[editingMultiRoomId] ?? calcConfig
+    : calcConfig;
+  const activeBaseboardConfig = editingMultiRoomId
+    ? roomBaseboardConfigs[editingMultiRoomId] ?? baseboardConfig
+    : baseboardConfig;
+  const activeCalcSummary = useMemo(
+    () =>
+      editingMultiRoomId
+        ? calculateMaterialEstimates(plan, rooms, activeCalcConfig, { mode: 'room', roomId: editingMultiRoomId })
+        : calcSummary,
+    [editingMultiRoomId, plan, rooms, activeCalcConfig, calcSummary]
+  );
+  const activeBaseboardSummary = useMemo(
+    () =>
+      editingMultiRoomId
+        ? computeBaseboardEstimate(plan, rooms, { mode: 'room', roomId: editingMultiRoomId }, activeBaseboardConfig)
+        : baseboardSummary,
+    [editingMultiRoomId, plan, rooms, activeBaseboardConfig, baseboardSummary]
+  );
+  const multiRoomSummary = useMemo(
+    () =>
+      calcScope.mode === 'rooms'
+        ? calculateMultiRoomEstimates(
+            plan,
+            rooms,
+            calcScope.roomIds,
+            roomCalcConfigs,
+            calcConfig,
+            roomBaseboardConfigs,
+            baseboardConfig
+          )
+        : null,
+    [calcScope, plan, rooms, roomCalcConfigs, calcConfig, roomBaseboardConfigs, baseboardConfig]
   );
   const ledSummary = useMemo(
     () => calculateLedPowerSummary(plan.ledStrips || [], ledReservePercent),
@@ -3470,11 +3516,34 @@ export function App() {
             onClick={(e) => e.stopPropagation()}
           >
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <div className="modal-title">Калькулятор отделки и материалов</div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                <div className="modal-title">Калькулятор отделки и материалов</div>
+                <div className="segmented">
+                  <button
+                    type="button"
+                    className={calcTab === 'estimate' ? 'active' : ''}
+                    onClick={() => setCalcTab('estimate')}
+                  >
+                    Расчёт и смета
+                  </button>
+                  <button
+                    type="button"
+                    className={calcTab === 'registry' ? 'active' : ''}
+                    onClick={() => setCalcTab('registry')}
+                  >
+                    Реестр материалов ({customMaterials.length})
+                  </button>
+                </div>
+              </div>
               <div style={{ display: 'flex', gap: 6 }}>
                 <button
                   className="btn"
-                  onClick={() => setCalcConfig(DEFAULT_CALCULATOR_CONFIG)}
+                  onClick={() => {
+                    setCalcConfig(DEFAULT_CALCULATOR_CONFIG);
+                    setBaseboardConfig(DEFAULT_BASEBOARD_CONFIG);
+                    setRoomCalcConfigs({});
+                    setRoomBaseboardConfigs({});
+                  }}
                   title="Сбросить нормы расхода и цены"
                 >
                   Сбросить
@@ -3484,6 +3553,171 @@ export function App() {
                 </button>
               </div>
             </div>
+
+            {calcTab === 'registry' ? (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
+                    Все добавленные краски, грунтовки, обои и плинтусы (редактируются прямо здесь):
+                  </span>
+                  <button
+                    type="button"
+                    className="btn btn-accent"
+                    onClick={() => {
+                      const created: ParsedCustomObject = {
+                        kind: 'material',
+                        symbol: 'custom_rect',
+                        label: `Новый материал ${customMaterials.length + 1}`,
+                        category: 'Мои объекты',
+                        width: 300,
+                        depth: 300,
+                        height: 400,
+                        materialRole: 'paint',
+                        surface: 'walls',
+                        consumptionPerSqM: 0.12,
+                        recommendedLayers: 2,
+                        packVolume: 5,
+                        unit: 'л',
+                        pricePerUnit: 600,
+                        price: 3000,
+                      };
+                      const next = [created, ...customMaterials];
+                      setCustomMaterials(next);
+                      localStorage.setItem('plandraft_custom_materials', JSON.stringify(next));
+                    }}
+                  >
+                    <Plus size={13} /> Добавить материал
+                  </button>
+                </div>
+
+                {customMaterials.length === 0 ? (
+                  <div style={{ padding: 20, textAlign: 'center', color: 'var(--text-muted)', fontSize: 12, background: 'var(--bg-panel-elevated)', borderRadius: 8 }}>
+                    Реестр пуст. Добавьте материал вручную кнопкой выше или импортируйте через ИИ-JSON в библиотеке.
+                  </div>
+                ) : (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    {customMaterials.map((m, idx) => {
+                      const updateMat = (patch: Partial<ParsedCustomObject>) => {
+                        const next = customMaterials.map((item, i) => (i === idx ? { ...item, ...patch } : item));
+                        setCustomMaterials(next);
+                        localStorage.setItem('plandraft_custom_materials', JSON.stringify(next));
+                      };
+                      return (
+                        <div
+                          key={`${m.label}_${idx}`}
+                          style={{
+                            background: 'var(--bg-panel-elevated)',
+                            border: '1px solid var(--border-strong)',
+                            borderRadius: 8,
+                            padding: 10,
+                            display: 'flex',
+                            flexDirection: 'column',
+                            gap: 6,
+                          }}
+                        >
+                          <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                            <input
+                              className="field-input"
+                              style={{ flex: 1, height: 26, fontSize: 12, fontWeight: 600 }}
+                              value={m.label}
+                              onChange={(e) => updateMat({ label: e.target.value })}
+                            />
+                            <select
+                              className="select-ctrl"
+                              style={{ height: 26, fontSize: 11 }}
+                              value={m.materialRole || 'paint'}
+                              onChange={(e) =>
+                                updateMat({
+                                  materialRole: e.target.value as 'paint' | 'primer' | 'wallpaper' | 'baseboard',
+                                })
+                              }
+                            >
+                              <option value="paint">Краска / покрытие</option>
+                              <option value="primer">Грунтовка</option>
+                              <option value="wallpaper">Обои</option>
+                              <option value="baseboard">Плинтус</option>
+                            </select>
+                            <button
+                              type="button"
+                              className="btn btn-danger btn-icon"
+                              style={{ height: 26 }}
+                              title="Удалить материал из реестра"
+                              onClick={() => {
+                                const next = customMaterials.filter((_, i) => i !== idx);
+                                setCustomMaterials(next);
+                                localStorage.setItem('plandraft_custom_materials', JSON.stringify(next));
+                              }}
+                            >
+                              <Trash2 size={12} />
+                            </button>
+                          </div>
+
+                          {m.materialRole === 'wallpaper' ? (
+                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: 6, fontSize: 11 }}>
+                              <label style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                                <span style={{ color: 'var(--text-muted)' }}>Ширина (м)</span>
+                                <input className="field-input" style={{ width: '100%', height: 24 }} type="number" step={0.01} value={m.rollWidthM ?? 1.06} onChange={(e) => updateMat({ rollWidthM: Math.max(0.2, Number(e.target.value) || 1.06) })} />
+                              </label>
+                              <label style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                                <span style={{ color: 'var(--text-muted)' }}>Длина (м)</span>
+                                <input className="field-input" style={{ width: '100%', height: 24 }} type="number" step={0.05} value={m.rollLengthM ?? 10.05} onChange={(e) => updateMat({ rollLengthM: Math.max(1, Number(e.target.value) || 10.05) })} />
+                              </label>
+                              <label style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                                <span style={{ color: 'var(--text-muted)' }}>Раппорт (мм)</span>
+                                <input className="field-input" style={{ width: '100%', height: 24 }} type="number" step={10} value={m.patternRepeatMm ?? 0} onChange={(e) => updateMat({ patternRepeatMm: Math.max(0, Number(e.target.value) || 0) })} />
+                              </label>
+                              <label style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                                <span style={{ color: 'var(--text-muted)' }}>Цена рул. (₽)</span>
+                                <input className="field-input" style={{ width: '100%', height: 24 }} type="number" step={50} value={m.price ?? 0} onChange={(e) => updateMat({ price: Math.max(0, Number(e.target.value) || 0) })} />
+                              </label>
+                              <label style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                                <span style={{ color: 'var(--text-muted)' }}>Клей (м²/пач.)</span>
+                                <input className="field-input" style={{ width: '100%', height: 24 }} type="number" step={1} value={m.glueCoverageSqM ?? 25} onChange={(e) => updateMat({ glueCoverageSqM: Math.max(1, Number(e.target.value) || 25) })} />
+                              </label>
+                            </div>
+                          ) : m.materialRole === 'baseboard' ? (
+                            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6, fontSize: 11 }}>
+                              <label style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                                <span style={{ color: 'var(--text-muted)' }}>Длина планки (м)</span>
+                                <input className="field-input" style={{ width: '100%', height: 24 }} type="number" step={0.1} value={m.plankLengthM ?? 2.4} onChange={(e) => updateMat({ plankLengthM: Math.max(0.5, Number(e.target.value) || 2.4) })} />
+                              </label>
+                              <label style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                                <span style={{ color: 'var(--text-muted)' }}>Цена планки (₽)</span>
+                                <input className="field-input" style={{ width: '100%', height: 24 }} type="number" step={10} value={m.price ?? 0} onChange={(e) => updateMat({ price: Math.max(0, Number(e.target.value) || 0) })} />
+                              </label>
+                            </div>
+                          ) : (
+                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: 6, fontSize: 11 }}>
+                              <label style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                                <span style={{ color: 'var(--text-muted)' }}>Расход/м²</span>
+                                <input className="field-input" style={{ width: '100%', height: 24 }} type="number" step={0.01} value={m.consumptionPerSqM ?? 0.12} onChange={(e) => updateMat({ consumptionPerSqM: Math.max(0, Number(e.target.value) || 0) })} />
+                              </label>
+                              <label style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                                <span style={{ color: 'var(--text-muted)' }}>Слоёв</span>
+                                <input className="field-input" style={{ width: '100%', height: 24 }} type="number" step={1} value={m.recommendedLayers ?? 2} onChange={(e) => updateMat({ recommendedLayers: Math.max(1, Number(e.target.value) || 1) })} />
+                              </label>
+                              <label style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                                <span style={{ color: 'var(--text-muted)' }}>Тара ({m.unit || 'л'})</span>
+                                <input className="field-input" style={{ width: '100%', height: 24 }} type="number" step={0.5} value={m.packVolume ?? ''} placeholder="—" onChange={(e) => updateMat({ packVolume: e.target.value === '' ? undefined : Math.max(0.1, Number(e.target.value) || 1) })} />
+                              </label>
+                              <label style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                                <span style={{ color: 'var(--text-muted)' }}>Цена/{m.unit || 'л'} (₽)</span>
+                                <input className="field-input" style={{ width: '100%', height: 24 }} type="number" step={10} value={m.pricePerUnit ?? 0} onChange={(e) => updateMat({ pricePerUnit: Math.max(0, Number(e.target.value) || 0) })} />
+                              </label>
+                              <label style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                                <span style={{ color: 'var(--text-muted)' }}>Цена тары (₽)</span>
+                                <input className="field-input" style={{ width: '100%', height: 24 }} type="number" step={50} value={m.price ?? ''} placeholder="—" onChange={(e) => updateMat({ price: e.target.value === '' ? undefined : Math.max(0, Number(e.target.value) || 0) })} />
+                              </label>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            ) : (
+              <>
 
             {/* Calculation Scope selector: Whole plan / Room / Single Wall */}
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center', background: 'var(--bg-panel-elevated)', padding: '8px 10px', borderRadius: 8 }}>
@@ -3519,39 +3753,64 @@ export function App() {
               </div>
 
               {calcScope.mode === 'rooms' && rooms.length > 0 && (
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, width: '100%' }}>
-                  {rooms.map((r, idx) => {
-                    const { name } = getRoomContents(r, plan.furniture, plan.labels);
-                    const checked = calcScope.roomIds.includes(r.id);
-                    return (
-                      <label
-                        key={r.id}
-                        style={{
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          gap: 5,
-                          fontSize: 11,
-                          padding: '3px 8px',
-                          borderRadius: 5,
-                          background: checked ? 'var(--accent-soft)' : 'var(--bg-app)',
-                          border: checked ? '1px solid var(--accent)' : '1px solid var(--border-strong)',
-                          cursor: 'pointer',
-                        }}
-                      >
-                        <input
-                          type="checkbox"
-                          checked={checked}
-                          onChange={(e) => {
-                            const next = e.target.checked
-                              ? [...calcScope.roomIds, r.id]
-                              : calcScope.roomIds.filter((id) => id !== r.id);
-                            setCalcScope({ mode: 'rooms', roomIds: next });
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6, width: '100%' }}>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                    {rooms.map((r, idx) => {
+                      const { name } = getRoomContents(r, plan.furniture, plan.labels);
+                      const checked = calcScope.roomIds.includes(r.id);
+                      return (
+                        <label
+                          key={r.id}
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 5,
+                            fontSize: 11,
+                            padding: '3px 8px',
+                            borderRadius: 5,
+                            background: checked ? 'var(--accent-soft)' : 'var(--bg-app)',
+                            border: checked ? '1px solid var(--accent)' : '1px solid var(--border-strong)',
+                            cursor: 'pointer',
                           }}
-                        />
-                        <span>{name || `Помещение ${idx + 1}`} ({r.areaSqM.toFixed(1)} м²)</span>
-                      </label>
-                    );
-                  })}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={(e) => {
+                              const next = e.target.checked
+                                ? [...calcScope.roomIds, r.id]
+                                : calcScope.roomIds.filter((id) => id !== r.id);
+                              setCalcScope({ mode: 'rooms', roomIds: next });
+                            }}
+                          />
+                          <span>{name || `Помещение ${idx + 1}`} ({r.areaSqM.toFixed(1)} м²)</span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                  {calcScope.roomIds.length > 0 && (
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', paddingTop: 4, borderTop: '1px solid var(--border-subtle)' }}>
+                      <span style={{ fontSize: 11, color: 'var(--text-secondary)' }}>Материалы для комнаты:</span>
+                      {rooms
+                        .filter((r) => calcScope.roomIds.includes(r.id))
+                        .map((r) => {
+                          const origIdx = rooms.indexOf(r);
+                          const { name } = getRoomContents(r, plan.furniture, plan.labels);
+                          const isEditing = editingMultiRoomId === r.id;
+                          return (
+                            <button
+                              key={r.id}
+                              type="button"
+                              className={`btn ${isEditing ? 'btn-accent' : ''}`}
+                              style={{ height: 24, fontSize: 11 }}
+                              onClick={() => setActiveMultiRoomId(r.id)}
+                            >
+                              {name || `Помещение ${origIdx + 1}`}
+                            </button>
+                          );
+                        })}
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -3634,13 +3893,27 @@ export function App() {
             {/* Surface cards */}
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
               {(['walls', 'ceiling', 'floor'] as SurfaceKind[]).map((kind) => {
-                const cfg = calcConfig[kind];
-                const res = calcSummary.surfaces.find((s) => s.kind === kind)!;
-                const updateSurface = (patch: Partial<typeof cfg>) =>
-                  setCalcConfig((prev) => ({
-                    ...prev,
-                    [kind]: { ...prev[kind], ...patch },
-                  }));
+                const cfg = activeCalcConfig[kind];
+                const res = activeCalcSummary.surfaces.find((s) => s.kind === kind)!;
+                const updateSurface = (patch: Partial<typeof cfg>) => {
+                  if (editingMultiRoomId) {
+                    setRoomCalcConfigs((prev) => {
+                      const base = prev[editingMultiRoomId] ?? calcConfig;
+                      return {
+                        ...prev,
+                        [editingMultiRoomId]: {
+                          ...base,
+                          [kind]: { ...base[kind], ...patch },
+                        },
+                      };
+                    });
+                  } else {
+                    setCalcConfig((prev) => ({
+                      ...prev,
+                      [kind]: { ...prev[kind], ...patch },
+                    }));
+                  }
+                };
 
                 return (
                   <div
@@ -4018,7 +4291,7 @@ export function App() {
                 border: '1px solid var(--border-strong)',
                 borderRadius: 8,
                 padding: 10,
-                opacity: baseboardConfig.enabled ? 1 : 0.6,
+                opacity: activeBaseboardConfig.enabled ? 1 : 0.6,
                 display: 'flex',
                 flexDirection: 'column',
                 gap: 8,
@@ -4028,22 +4301,32 @@ export function App() {
                 <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 700, cursor: 'pointer' }}>
                   <input
                     type="checkbox"
-                    checked={baseboardConfig.enabled}
-                    onChange={(e) => setBaseboardConfig((prev) => ({ ...prev, enabled: e.target.checked }))}
+                    checked={activeBaseboardConfig.enabled}
+                    onChange={(e) => {
+                      const checked = e.target.checked;
+                      if (editingMultiRoomId) {
+                        setRoomBaseboardConfigs((prev) => ({
+                          ...prev,
+                          [editingMultiRoomId]: { ...(prev[editingMultiRoomId] ?? baseboardConfig), enabled: checked },
+                        }));
+                      } else {
+                        setBaseboardConfig((prev) => ({ ...prev, enabled: checked }));
+                      }
+                    }}
                   />
                   <span>Плинтус</span>
-                  {baseboardConfig.enabled && (
+                  {activeBaseboardConfig.enabled && (
                     <span className="mono" style={{ fontSize: 12, color: 'var(--accent)' }}>
-                      ({baseboardSummary.netPerimeterM.toFixed(2)} м)
+                      ({activeBaseboardSummary.netPerimeterM.toFixed(2)} м)
                     </span>
                   )}
                 </label>
                 <span className="mono" style={{ fontWeight: 700, color: 'var(--success)' }}>
-                  {formatPrice(baseboardSummary.totalCost, 'RUB')}
+                  {formatPrice(activeBaseboardSummary.totalCost, 'RUB')}
                 </span>
               </div>
 
-              {baseboardConfig.enabled && (
+              {activeBaseboardConfig.enabled && (
                 <>
                   {customMaterials.some((m) => m.materialRole === 'baseboard') && (
                     <select
@@ -4053,12 +4336,19 @@ export function App() {
                       onChange={(e) => {
                         const m = customMaterials[Number(e.target.value)];
                         if (!m) return;
-                        setBaseboardConfig((prev) => ({
-                          ...prev,
+                        const patch = {
                           name: m.label,
-                          plankLengthM: m.plankLengthM ?? prev.plankLengthM,
-                          pricePerPlank: m.price ?? prev.pricePerPlank,
-                        }));
+                          plankLengthM: m.plankLengthM ?? activeBaseboardConfig.plankLengthM,
+                          pricePerPlank: m.price ?? activeBaseboardConfig.pricePerPlank,
+                        };
+                        if (editingMultiRoomId) {
+                          setRoomBaseboardConfigs((prev) => ({
+                            ...prev,
+                            [editingMultiRoomId]: { ...(prev[editingMultiRoomId] ?? baseboardConfig), ...patch },
+                          }));
+                        } else {
+                          setBaseboardConfig((prev) => ({ ...prev, ...patch }));
+                        }
                       }}
                     >
                       <option value="">— Выбрать добавленный плинтус —</option>
@@ -4080,10 +4370,18 @@ export function App() {
                         type="number"
                         step={0.1}
                         min={0.5}
-                        value={baseboardConfig.plankLengthM}
-                        onChange={(e) =>
-                          setBaseboardConfig((prev) => ({ ...prev, plankLengthM: Math.max(0.5, Number(e.target.value) || 2.4) }))
-                        }
+                        value={activeBaseboardConfig.plankLengthM}
+                        onChange={(e) => {
+                          const v = Math.max(0.5, Number(e.target.value) || 2.4);
+                          if (editingMultiRoomId) {
+                            setRoomBaseboardConfigs((prev) => ({
+                              ...prev,
+                              [editingMultiRoomId]: { ...(prev[editingMultiRoomId] ?? baseboardConfig), plankLengthM: v },
+                            }));
+                          } else {
+                            setBaseboardConfig((prev) => ({ ...prev, plankLengthM: v }));
+                          }
+                        }}
                       />
                     </label>
                     <label style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
@@ -4094,10 +4392,18 @@ export function App() {
                         type="number"
                         step={10}
                         min={0}
-                        value={baseboardConfig.pricePerPlank}
-                        onChange={(e) =>
-                          setBaseboardConfig((prev) => ({ ...prev, pricePerPlank: Math.max(0, Number(e.target.value) || 0) }))
-                        }
+                        value={activeBaseboardConfig.pricePerPlank}
+                        onChange={(e) => {
+                          const v = Math.max(0, Number(e.target.value) || 0);
+                          if (editingMultiRoomId) {
+                            setRoomBaseboardConfigs((prev) => ({
+                              ...prev,
+                              [editingMultiRoomId]: { ...(prev[editingMultiRoomId] ?? baseboardConfig), pricePerPlank: v },
+                            }));
+                          } else {
+                            setBaseboardConfig((prev) => ({ ...prev, pricePerPlank: v }));
+                          }
+                        }}
                       />
                     </label>
                     <label style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
@@ -4108,24 +4414,42 @@ export function App() {
                         type="number"
                         step={1}
                         min={0}
-                        value={baseboardConfig.reservePercent}
-                        onChange={(e) =>
-                          setBaseboardConfig((prev) => ({ ...prev, reservePercent: Math.max(0, Number(e.target.value) || 0) }))
-                        }
+                        value={activeBaseboardConfig.reservePercent}
+                        onChange={(e) => {
+                          const v = Math.max(0, Number(e.target.value) || 0);
+                          if (editingMultiRoomId) {
+                            setRoomBaseboardConfigs((prev) => ({
+                              ...prev,
+                              [editingMultiRoomId]: { ...(prev[editingMultiRoomId] ?? baseboardConfig), reservePercent: v },
+                            }));
+                          } else {
+                            setBaseboardConfig((prev) => ({ ...prev, reservePercent: v }));
+                          }
+                        }}
                       />
                     </label>
                     <div style={{ textAlign: 'right' }}>
-                      <div className="mono">{baseboardSummary.planksNeeded} планок</div>
+                      <div className="mono">{activeBaseboardSummary.planksNeeded} планок</div>
                       <div style={{ fontSize: 10, color: 'var(--text-secondary)' }}>
-                        с запасом {baseboardSummary.withReserveM.toFixed(1)} м (ост. {baseboardSummary.remainderM.toFixed(1)} м)
+                        с запасом {activeBaseboardSummary.withReserveM.toFixed(1)} м (ост. {activeBaseboardSummary.remainderM.toFixed(1)} м)
                       </div>
                     </div>
                   </div>
                   <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, cursor: 'pointer' }}>
                     <input
                       type="checkbox"
-                      checked={baseboardConfig.subtractDoors}
-                      onChange={(e) => setBaseboardConfig((prev) => ({ ...prev, subtractDoors: e.target.checked }))}
+                      checked={activeBaseboardConfig.subtractDoors}
+                      onChange={(e) => {
+                        const checked = e.target.checked;
+                        if (editingMultiRoomId) {
+                          setRoomBaseboardConfigs((prev) => ({
+                            ...prev,
+                            [editingMultiRoomId]: { ...(prev[editingMultiRoomId] ?? baseboardConfig), subtractDoors: checked },
+                          }));
+                        } else {
+                          setBaseboardConfig((prev) => ({ ...prev, subtractDoors: checked }));
+                        }
+                      }}
                     />
                     <span>Вычитать ширину дверных проёмов</span>
                   </label>
@@ -4288,16 +4612,16 @@ export function App() {
                 <span className="mono">{formatPrice(calcSummary.totalFinishCost, 'RUB')}</span>
               </div>
               <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13, fontWeight: 700, marginTop: 2 }}>
-                <span>Итого отделка (стены + потолок + пол):</span>
+                <span>Итого отделка ({multiRoomSummary ? `все ${multiRoomSummary.perRoom.length} комн.` : 'стены + потолок + пол'}):</span>
                 <span className="mono" style={{ color: 'var(--success)' }}>
-                  {formatPrice(calcSummary.totalMaterialsCost, 'RUB')}
+                  {formatPrice(multiRoomSummary ? multiRoomSummary.totalMaterialsCost : calcSummary.totalMaterialsCost, 'RUB')}
                 </span>
               </div>
               {calcSummary.totalFurnitureCost > 0 && (
                 <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13, fontWeight: 700 }}>
                   <span>Общая смета (отделка + мебель):</span>
                   <span className="mono" style={{ color: 'var(--accent)' }}>
-                    {formatPrice(calcSummary.grandTotalCost, 'RUB')}
+                    {formatPrice((multiRoomSummary ? multiRoomSummary.totalMaterialsCost : calcSummary.totalMaterialsCost) + calcSummary.totalFurnitureCost, 'RUB')}
                   </span>
                 </div>
               )}
@@ -4314,6 +4638,8 @@ export function App() {
                       summary: calcSummary,
                       baseboardConfig,
                       baseboardSummary,
+                      roomConfigs: roomCalcConfigs,
+                      roomBaseboards: roomBaseboardConfigs,
                       ledSummary,
                       electricalSummary,
                     })
@@ -4323,6 +4649,8 @@ export function App() {
                 </button>
               </div>
             </div>
+              </>
+            )}
           </div>
         </div>
       )}

@@ -315,12 +315,14 @@ export interface CalculatorPdfReportData {
   summary: CalculatorSummary;
   baseboardConfig?: BaseboardConfig;
   baseboardSummary?: BaseboardEstimate;
+  roomConfigs?: Record<string, CalculatorConfig>;
+  roomBaseboards?: Record<string, BaseboardConfig>;
   ledSummary: ReturnType<typeof calculateLedPowerSummary>;
   electricalSummary: ElectricalPanelSummary;
 }
 
 export function exportCalculatorReportToPdf(data: CalculatorPdfReportData): void {
-  const { plan, rooms, scope, config, summary, baseboardConfig, baseboardSummary, ledSummary, electricalSummary } = data;
+  const { plan, rooms, scope, config, summary, baseboardConfig, baseboardSummary, roomConfigs, roomBaseboards, ledSummary, electricalSummary } = data;
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
   const pageW = 210;
   const pageH = 297;
@@ -601,7 +603,9 @@ export function exportCalculatorReportToPdf(data: CalculatorPdfReportData): void
       const { name: roomLabel, items: roomItems, ledStrips: roomLeds, openings: roomOpenings } =
         getRoomContents(room, plan.furniture, plan.labels, plan.ledStrips || [], plan.walls, plan.openings);
       const roomTitle = roomLabel || `Помещение ${rIdx + 1}`;
-      const roomSummary = calculateMaterialEstimates(plan, rooms, config, { mode: 'room', roomId: room.id });
+      const rCfg = roomConfigs?.[room.id] ?? config;
+      const rBbCfg = roomBaseboards?.[room.id] ?? baseboardConfig;
+      const roomSummary = calculateMaterialEstimates(plan, rooms, rCfg, { mode: 'room', roomId: room.id });
 
       drawPdfText(doc, `${roomTitle} — индивидуальный расчёт`, left, y, {
         fontSize: 13,
@@ -631,7 +635,7 @@ export function exportCalculatorReportToPdf(data: CalculatorPdfReportData): void
       sectionTitle('2. Отделка помещения');
       for (const s of roomSummary.surfaces) {
         if (!s.enabled) continue;
-        const cfg = config[s.kind];
+        const cfg = rCfg[s.kind];
         ensureSpace(16);
         rowLine(`${s.label} — ${s.areaSqM.toFixed(2)} м²`, formatPrice(s.totalCost, 'RUB'), { bold: true });
         rowLine(
@@ -674,12 +678,12 @@ export function exportCalculatorReportToPdf(data: CalculatorPdfReportData): void
           }
         }
       }
-      const roomBaseboard = baseboardConfig?.enabled
-        ? computeBaseboardEstimate(plan, rooms, { mode: 'room', roomId: room.id }, baseboardConfig)
+      const roomBaseboard = rBbCfg?.enabled
+        ? computeBaseboardEstimate(plan, rooms, { mode: 'room', roomId: room.id }, rBbCfg)
         : undefined;
-      if (roomBaseboard?.enabled && baseboardConfig) {
+      if (roomBaseboard?.enabled && rBbCfg) {
         rowLine(
-          `   Плинтус (${baseboardConfig.name}): ${roomBaseboard.netPerimeterM.toFixed(2)} м → ${roomBaseboard.planksNeeded} планок`,
+          `   Плинтус (${rBbCfg.name}): ${roomBaseboard.netPerimeterM.toFixed(2)} м → ${roomBaseboard.planksNeeded} планок`,
           formatPrice(roomBaseboard.totalCost, 'RUB'),
           { size: 8, color: '#0f172a' }
         );

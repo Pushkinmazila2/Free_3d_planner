@@ -664,3 +664,53 @@ export function splitLedStripIntoSegments(strip: LedStrip): LedStripSegment[] {
   }
   return segments;
 }
+
+export interface MultiRoomEstimateResult {
+  perRoom: Array<{
+    roomId: string;
+    summary: CalculatorSummary;
+    baseboard: BaseboardEstimate;
+  }>;
+  totalPrimerLiters: number;
+  totalPrimerCost: number;
+  totalFinishCost: number;
+  totalBaseboardCost: number;
+  totalMaterialsCost: number;
+}
+
+export function calculateMultiRoomEstimates(
+  plan: FloorPlanState,
+  rooms: DetectedRoom[],
+  roomIds: string[],
+  configsByRoom: Record<string, CalculatorConfig>,
+  fallbackConfig: CalculatorConfig,
+  baseboardsByRoom: Record<string, BaseboardConfig>,
+  fallbackBaseboard: BaseboardConfig
+): MultiRoomEstimateResult {
+  const perRoom = rooms
+    .filter((r) => roomIds.includes(r.id))
+    .map((r) => {
+      const cfg = configsByRoom[r.id] ?? fallbackConfig;
+      const bbCfg = baseboardsByRoom[r.id] ?? fallbackBaseboard;
+      return {
+        roomId: r.id,
+        summary: calculateMaterialEstimates(plan, rooms, cfg, { mode: 'room', roomId: r.id }),
+        baseboard: computeBaseboardEstimate(plan, rooms, { mode: 'room', roomId: r.id }, bbCfg),
+      };
+    });
+
+  const totalPrimerLiters = perRoom.reduce((s, x) => s + x.summary.totalPrimerLiters, 0);
+  const totalPrimerCost = perRoom.reduce((s, x) => s + x.summary.totalPrimerCost, 0);
+  const totalFinishCost = perRoom.reduce((s, x) => s + x.summary.totalFinishCost, 0);
+  const totalBaseboardCost = perRoom.reduce((s, x) => s + x.baseboard.totalCost, 0);
+  const totalMaterialsCost = totalPrimerCost + totalFinishCost + totalBaseboardCost;
+
+  return {
+    perRoom,
+    totalPrimerLiters,
+    totalPrimerCost,
+    totalFinishCost,
+    totalBaseboardCost,
+    totalMaterialsCost,
+  };
+}
